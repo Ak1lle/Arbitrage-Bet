@@ -1,6 +1,6 @@
-# F1 — Piano e decisioni matematiche (rev. 2)
+# F1 — Piano e decisioni matematiche (rev. 3)
 
-Data: 2026-12-04 · Base: F0 approvata · Architettura v0.2.1 + ADR rev. 0.2.2.
+Data: 2026-12-04 · Base: F0 approvata · Architettura v0.2.1 + ADR rev. 0.2.3.
 **Stato: piano rivisto in attesa di approvazione esplicita. Nessun codice F1 è stato scritto.**
 
 Perimetro: arbitraggio 1X2 (tempo regolamentare) in **contesto SIMULATION**, con risultati teorici
@@ -25,6 +25,8 @@ in unità teoriche. F1 non comprende:
 | 8 | Grandezze distinte; profitto sempre ricalcolato sulle puntate arrotondate; enumerazione completa dimostrata | Precisato | §1, §M8 |
 | 9 | Esempi e test aggiuntivi su SQLite e PostgreSQL | Aggiunti | §2, §4 |
 | 10 | Confini del progetto | Confermati | intestazione, AC-F1-21 |
+| 11 | Capitale massimo dopo arrotondamento: si scarta ogni candidato con `K̂ > T`, verificato in razionali esatti; T non si modifica | Recepito (rev. 3) | ADR-024 rev., ADR-029 rev., §1.9, E4, E5, AC-F1-16, AC-F1-28 |
+| 12 | Passo e minimo ignoti: nessun default numerico; `ROUNDING` / `MIN_STAKE` = UNKNOWN ⇒ mai VALIDATED; profili SIMULATION dichiarano passo e minimo | Recepito (rev. 3) | ADR-022 rev., §1.9, §M7, AC-F1-29 |
 
 ---
 
@@ -47,7 +49,7 @@ in unità teoriche. F1 non comprende:
 | Puntate BACK | `s_j`, per `σ_j = BACK` |
 | Puntata LAY accettata | `s_j`, per `σ_j = LAY` |
 | Liability LAY | `L_j = s_j (o_j − 1)` |
-| Capitale impegnato | `K = Σ_{BACK} s_j + Σ_{LAY} L_j = Σ_j k_j s_j`, con `k_j = 1` (BACK) e `k_j = o_j − 1` (LAY) |
+| Capitale impegnato | `K = Σ_{BACK} s_j + Σ_{LAY} L_j = Σ_j k_j s_j`, con `k_j = 1` (BACK) e `k_j = o_j − 1` (LAY). Vincolo: `K = T` nel programma continuo, **`K̂ ≤ T` dopo l'arrotondamento** (§1.9) |
 | Payoff di gamba | `π_j(ω) = b_j(ω) · s_j`, coefficienti in tabella 1.3 |
 | Payoff lordo dello scenario | `G(ω) = Σ_j π_j(ω)` |
 | Commissione per operazione | `F_op(ω) = Σ_{j ∈ OP} φ_j(ω)` (tabella 1.4) |
@@ -147,16 +149,42 @@ Certificato non verificato ⇒ esito `CERTIFICATE_FAILED` ⇒ `SOLVER = UNKNOWN`
 - **Esiti non ottimali**: INFEASIBLE, UNBOUNDED, ITERATION_LIMIT (limite configurabile, 500 pivot) e CERTIFICATE_FAILED ⇒ `SOLVER = UNKNOWN` ⇒ **nessuna opportunità** nuova; un'istanza aperta riceve THEORETICAL / `CHECK_UNKNOWN`; mai VALIDATED.
 - **Gamba con puntata ottima nulla**: la struttura non è realizzata ⇒ `COVERAGE = INCOMPLETE` ⇒ nessuna opportunità.
 
-### 1.9 Arrotondamento (enumerazione completa)
+### 1.9 Arrotondamento con capitale massimo (enumerazione completa)
 
-- Ogni gamba ha passo `δ_j > 0` e minimo `m_j ≥ 0` in unità teoriche (§M7). Passo ignoto ⇒ `δ_j = 0,01` e WARN; minimo ignoto ⇒ `m_j = 0` e WARN.
-- **Insieme dei candidati**: `C = Π_j { ⌊s*_j/δ_j⌋ δ_j , ⌈s*_j/δ_j⌉ δ_j }`, con i duplicati rimossi quando `s*_j` è già sulla griglia.
-- **Dimostrazione di copertura**: per ADR-030 `n ∈ {2, 3}` (S-B 2 gambe, S-A 3 gambe), quindi `|C| ≤ 2³ = 8 ≤ 64`. L'enumerazione è sempre completa sull'insieme definito. Una guardia esplicita restituisce `ROUNDING = UNKNOWN` (mai VALIDATED) se `n > 6` o se un candidato non può essere valutato. Nessun troncamento silenzioso.
-- **Candidato ammissibile**: ogni gamba della struttura ha `ŝ_j > 0`, oppure `ŝ_j ≥ m_j` se `m_j` è noto. Se `ŝ_j = 0` la struttura non è realizzata e il candidato si scarta.
-- **Scelta**: il candidato ammissibile con `P̂_min` massimo (AC-F1-16); a parità vince `K̂` minore, poi l'ordine lessicografico delle puntate.
-- **Valori salvati, sempre ricalcolati in Decimal sulle puntate arrotondate**: `N̂(ω)` per ogni scenario (MAIN e IRREGULAR), `P̂_min`, `K̂`, ROI. Vengono salvati anche tutti i candidati valutati, con il loro `P̂_min` o il motivo di esclusione.
-- `net_positive ⇔ P̂_min > 0` (stretto). Nessun candidato ammissibile ⇒ `NET_PROFIT = FAIL` (con `MIN_STAKE = FAIL` se la causa è il minimo).
-- **Limite dichiarato**: `C` è l'intorno a reticolo dell'ottimo continuo, non la ricerca globale su tutta la griglia. Le conseguenze possono solo essere conservative, cioè un'opportunità persa, mai un profitto sovrastimato: ogni valore salvato è calcolato su puntate effettive.
+**Dati richiesti.** Ogni gamba ha passo `δ_j > 0` e minimo `m_j > 0` in unità teoriche, **dichiarati
+esplicitamente** (§M7, ADR-022). Non esistono default numerici:
+- passo con stato UNKNOWN ⇒ l'arrotondamento non si esegue; `ROUNDING = UNKNOWN` e `NET_PROFIT = UNKNOWN`, perché il netto su puntate effettive non è calcolabile;
+- minimo con stato UNKNOWN ⇒ `MIN_STAKE = UNKNOWN`. L'arrotondamento si esegue sul passo noto e senza alcun filtro di minimo inventato, ma il controllo resta UNKNOWN.
+
+In entrambi i casi la classe è al massimo THEORETICAL (`CHECK_UNKNOWN`, o `NET_NOT_POSITIVE` se
+precede nella tabella): **mai VALIDATED né SUSPICIOUS**.
+
+**Procedura** (tutto in razionali esatti, nessuna tolleranza):
+1. **Candidati**: `C = Π_j { ⌊s*_j/δ_j⌋ δ_j , ⌈s*_j/δ_j⌉ δ_j }`, con i duplicati rimossi quando `s*_j` è già sulla griglia. Tutti i candidati vengono generati.
+2. **Capitale esatto** di ciascun candidato: `K̂ = Σ_{BACK} ŝ_j + Σ_{LAY} ŝ_j (o_j − 1)`.
+3. **Esclusioni**, ciascuna registrata con il suo motivo:
+   - `K̂ > T` ⇒ `CAPITAL_EXCEEDED`;
+   - `ŝ_j = 0` per una gamba della struttura ⇒ `STRUCTURE_NOT_REALIZED`;
+   - `0 < ŝ_j < m_j` con minimo noto ⇒ `BELOW_MIN_STAKE`.
+4. **Profitto**: per ogni candidato ammissibile si ricalcola esattamente `N̂(ω)` in ogni scenario (MAIN e IRREGULAR) e `P̂_min = min_{Ω_main} N̂(ω)`.
+5. **Scelta**: tra gli ammissibili, `P̂_min` massimo. A parità vince `K̂` minore, poi l'ordine lessicografico delle puntate.
+6. **Nessun candidato ammissibile** ⇒ `NET_PROFIT = FAIL`, oppure `MIN_STAKE = FAIL` o `CAPITAL = FAIL` secondo la causa ⇒ nessuna opportunità VALIDATED.
+
+**Proprietà (dimostrazione).**
+- (a) **Copertura completa**: per ADR-030 `n ∈ {2, 3}`, quindi `|C| ≤ 2³ = 8 ≤ 64`. Tutti i candidati sono enumerati. Una guardia restituisce `ROUNDING = UNKNOWN` se `n > 6`, che è impossibile con il perimetro F1, o se un candidato non può essere valutato. Nessun troncamento silenzioso.
+- (b) **Esiste sempre un candidato entro il capitale**: il candidato "tutto per difetto" ha `ŝ_j ≤ s*_j` e `k_j > 0`, quindi `K̂ ≤ Σ k_j s*_j = T`. Il vincolo `K̂ ≤ T` da solo non svuota mai `C`; possono svuotarlo solo puntate nulle o sotto il minimo.
+- (c) **Il capitale non supera mai T**: ogni valore salvato ha `K̂ ≤ T`, verificato in razionali esatti. T non viene mai modificato.
+
+**Valori salvati**, sempre ricalcolati in Decimal esatto sulle puntate arrotondate:
+- `N̂(ω)` per ogni scenario, con `G`, `F_op`, `F_mkt`;
+- `P̂_min`, `K̂`, ROI `P̂_min / K̂`;
+- tutti i candidati, con `K̂`, `P̂_min` e motivo di esclusione.
+
+`net_positive ⇔ P̂_min > 0` (stretto).
+
+**Limite dichiarato.** `C` è l'intorno a reticolo dell'ottimo continuo, non la ricerca globale su
+tutta la griglia. Le conseguenze possono solo essere conservative (opportunità persa), mai un
+profitto sovrastimato.
 
 ### 1.10 Copertura e scenari irregolari
 
@@ -200,77 +228,126 @@ repository e non codice F1. Sono mostrati a 6 decimali, con il valore esatto dov
 quote sono inventate a scopo illustrativo. Esempi E2, E3, E4 ed E8: primale = duale come frazioni.
 `T = 100`, unità teoriche.
 
-**E1 — S-A senza commissioni (= A1).**
+Profili di arrotondamento usati negli esempi, **dichiarati esplicitamente** come in un profilo
+SIMULATION (nessun default):
+- profilo P1: passo 1, minimo 1;
+- profilo P001: passo 0,01, minimo 0,01;
+- E7: minimo 25 sulla gamba "2".
+
+In ogni esempio, il candidato scelto ha `K̂ ≤ 100` (verificato in frazioni).
+
+**E1 — S-A senza commissioni (= A1).** Profilo P1.
 - Quote: 2,10 / 3,60 / 4,20; `S = 0,992063`.
 - Puntate: 48 / 28 / 24; `N(ω) = 0,800000` in ogni scenario; ROI 0,008.
-- Passo 1: le puntate sono già sulla griglia, un solo candidato, `P̂_min = 0,80`.
+- Le puntate sono già sulla griglia: un solo candidato, `K̂ = 100`, `P̂_min = 4/5 = 0,80` ⇒ `net_positive`.
 - Motore semplificato e generale coincidono esattamente: `t* = 4/5`.
 
-**E2 — S-A con commissione, lordo positivo e netto negativo (= A2).** Gamba D BACK su exchange al 5% sul netto di mercato, unica nel gruppo.
+**E2 — S-A con commissione, lordo positivo e netto negativo (= A2).** Gamba D BACK su exchange al 5% sul netto di mercato, unica nel gruppo. Profilo P001.
 - Lordo: `t*_lordo = 4/5 = 0,800000` ⇒ `gross_positive`.
-- Netto ottimo: `t* = −120/487 = −0,246407` (ROI −0,002464).
-- Puntate: 47,501711 / 28,747433 / 23,750856.
+- Netto ottimo continuo: `t* = −120/487 = −0,246407` (ROI −0,002464); puntate 47,501711 / 28,747433 / 23,750856.
 - Scenario D: `G = 3,490760`, `F_mkt = 3,737166`, `N = −0,246407`.
 - Motore semplificato con `o' = 3,47`: `T(1/S_net − 1) = −120/487`, identico.
 - Con base `WINNINGS_PER_BET` (E2b) il risultato è identico, come atteso per una sola gamba.
+- Arrotondamento: 8 candidati, 4 esclusi per `K̂ > 100`. Migliore 47,50 / 28,75 / 23,75 con `K̂ = 100` e `P̂_min = −1/4 = −0,250000`.
 - ⇒ THEORETICAL / `NET_NOT_POSITIVE`, **mai VALIDATED**.
 
-**E3 — Base della commissione (A4 all'ottimo).** "1" 2,10 su bookmaker; "X" 3,70 e "2" 4,50 BACK sullo **stesso** mercato dell'exchange, 5%.
+**E3 — Base della commissione (A4 all'ottimo).** "1" 2,10 su bookmaker; "X" 3,70 e "2" 4,50 BACK sullo **stesso** mercato dell'exchange, 5%. Profilo P001.
 
-| | Puntate | `P_min` |
-|---|---|---|
-| Puntate fisse 48 / 28 / 24, base corretta (netto di mercato) | — | 0,80 |
-| Puntate fisse 48 / 28 / 24, base sbagliata (per puntata) | — | −0,18 |
-| Ottimo, base netto di mercato | 48,516332 / 28,253233 / 23,230436 | `25210/13379 = 1,884296` |
-| Ottimo, base per puntata | 48,201844 / 28,393793 / 23,404363 | 1,223872 |
+| | Puntate | `P_min` | `K` |
+|---|---|---|---|
+| Puntate fisse 48 / 28 / 24, base corretta (netto di mercato) | — | 0,80 | 100 |
+| Puntate fisse 48 / 28 / 24, base sbagliata (per puntata) | — | −0,18 | 100 |
+| Ottimo continuo, base netto di mercato | 48,516332 / 28,253233 / 23,230436 | `25210/13379 = 1,884296` | 100 |
+| Arrotondato, base netto di mercato (4 candidati su 8 esclusi per `K̂ > 100`) | 48,51 / 28,25 / 23,23 | `1881/1000 = 1,881000` | 99,99 |
+| Ottimo continuo, base per puntata | 48,201844 / 28,393793 / 23,404363 | 1,223872 | 100 |
+| Arrotondato, base per puntata (4 candidati su 8 esclusi; il candidato escluso 48,21 / 28,40 / 23,41 avrebbe dato 1,221 con `K̂ = 100,02`) | 48,20 / 28,39 / 23,40 | `243/200 = 1,215000` | 99,99 |
 
-Lordo `t*_lordo = 3,232950`. Il motore semplificato non si applica: due gambe nello stesso gruppo.
+Lordo `t*_lordo = 3650/1129 = 3,232950`. Il motore semplificato non si applica: due gambe nello stesso
+gruppo.
 
-**E4 — S-B BACK + LAY con liability (= A3, normalizzato a K = 100).**
+**E4 — S-B BACK + LAY con liability (= A3, normalizzato a K = 100).** Profilo P001.
 - BACK "1" a 2,20 (senza commissione) e LAY "1" a 2,10 su exchange, 5% sul netto di mercato.
-- Ottimo: `s_BACK = 45,861298`, `s_LAY = 49,217002`, **liability `L = 49,217002 × 1,10 = 54,138702`**, `K = 45,861298 + 54,138702 = 100`.
+- Ottimo continuo: `s_BACK = 45,861298`, `s_LAY = 49,217002`, **liability `L = 49,217002 × 1,10 = 54,138702`**, `K = 45,861298 + 54,138702 = 100`.
 - `N = 400/447 = 0,894855` in H, D e A. Scenari D e A: `G = 3,355705`, `F_mkt = 2,460850`.
 - ROI 0,008949, uguale all'identità LAY ↔ BACK complementare (quota effettiva 1,863636).
-- Passo 0,01, quattro candidati con `P̂_min` 0,889500 / **0,890000** / 0,879500 / 0,889000.
-- Scelta: 45,86 / 49,22 (liability 54,142, `K̂ = 100,002`), `P̂_min = 0,890000`.
+- Arrotondamento, capitale esatto di ogni candidato:
+
+| BACK / LAY | Liability | `K̂` | `P̂_min` | Esito |
+|---|---|---|---|---|
+| 45,86 / 49,21 | 54,131 | `99991/1000 = 99,991` | `1779/2000 = 0,889500` | **scelto** |
+| 45,86 / 49,22 | 54,142 | 100,002 | 0,890000 | escluso: `CAPITAL_EXCEEDED` |
+| 45,87 / 49,21 | 54,131 | 100,001 | 0,879500 | escluso: `CAPITAL_EXCEEDED` |
+| 45,87 / 49,22 | 54,142 | 100,012 | 0,889000 | escluso: `CAPITAL_EXCEEDED` |
+
+- Risultato: `P̂_min = 0,889500` su `K̂ = 99,991` (ROI 0,008896) ⇒ `net_positive`.
+- La rev. 2 sceglieva 45,86 / 49,22 con `K̂ = 100,002`, oltre T: corretto.
 - Gli scenari D e A danno vincoli identici (degenerazione): i pesi duali tra D e A non sono unici; il primale sì.
 
-**E5 — Arrotondamento che peggiora e ricerca che recupera (= A5).**
-- Quote 2,05 / 3,70 / 4,30; `t* = 0,945528`.
-- Passo 1, otto candidati: il più vicino 49 / 27 / 23 dà −0,10; il migliore 50 / 28 / 24 (`K̂ = 102`) dà **+0,50**.
+**E5 — Il capitale massimo annulla un arbitraggio teorico (= A5 corretto).** Profilo P1.
+- Quote 2,05 / 3,70 / 4,30; `t* = 3055/3231 = 0,945528` ⇒ `gross_positive`.
+- Otto candidati:
 
-**E6 — Arrotondamento che annulla un arbitraggio teorico.**
+| Puntate | `K̂` | `P̂_min` | Esito |
+|---|---|---|---|
+| 49 / 27 / 23 | 99 | −0,10 | ammissibile, **scelto** (pari con il successivo, `K̂` minore) |
+| 49 / 27 / 24 | 100 | −0,10 | ammissibile |
+| 49 / 28 / 23 | 100 | −1,10 | ammissibile |
+| 50 / 27 / 23 | 100 | −1,10 | ammissibile |
+| 49 / 28 / 24 | 101 | −0,55 | escluso: `CAPITAL_EXCEEDED` |
+| 50 / 27 / 24 | 101 | −1,10 | escluso: `CAPITAL_EXCEEDED` |
+| 50 / 28 / 23 | 101 | −2,10 | escluso: `CAPITAL_EXCEEDED` |
+| 50 / 28 / 24 | 102 | +0,50 | escluso: `CAPITAL_EXCEEDED` |
+
+- Risultato: `P̂_min = −1/10` ⇒ `net_positive` falso ⇒ THEORETICAL / `NET_NOT_POSITIVE`.
+- La soluzione +0,50 della rev. 2 (e dell'Appendice A5 dell'architettura) richiedeva `K̂ = 102 > T` ed è ora esclusa.
+
+**E6 — Arrotondamento che annulla un arbitraggio teorico (entro il capitale).** Profilo P1.
 - Quote 2,00 / 3,60 / 4,55: `t*_lordo = t*_netto = 200/817 = 0,244798` ⇒ `gross_positive`.
-- Passo 1, otto candidati:
+- Otto candidati:
 
-| Puntate | `P̂_min` |
-|---|---|
-| 50 / 27 / 22 | −1,80 |
-| 50 / 27 / 23 | −2,80 |
-| 50 / 28 / 22 | **0,00** |
-| 50 / 28 / 23 | −1,00 |
-| 51 / 27 / 22 | −2,80 |
-| 51 / 27 / 23 | −3,80 |
-| 51 / 28 / 22 | −0,90 |
-| 51 / 28 / 23 | −1,20 |
+| Puntate | `K̂` | `P̂_min` | Esito |
+|---|---|---|---|
+| 50 / 27 / 22 | 99 | −1,80 | ammissibile |
+| 50 / 27 / 23 | 100 | −2,80 | ammissibile |
+| 50 / 28 / 22 | 100 | **0,00** | ammissibile, scelto |
+| 51 / 27 / 22 | 100 | −2,80 | ammissibile |
+| 50 / 28 / 23 | 101 | −1,00 | escluso: `CAPITAL_EXCEEDED` |
+| 51 / 27 / 23 | 101 | −3,80 | escluso: `CAPITAL_EXCEEDED` |
+| 51 / 28 / 22 | 101 | −0,90 | escluso: `CAPITAL_EXCEEDED` |
+| 51 / 28 / 23 | 102 | −1,20 | escluso: `CAPITAL_EXCEEDED` |
 
-- Massimo = 0 ⇒ `net_positive` falso (confronto stretto) ⇒ THEORETICAL / `NET_NOT_POSITIVE`.
+- Massimo tra gli ammissibili = 0 ⇒ `net_positive` falso (confronto stretto) ⇒ THEORETICAL / `NET_NOT_POSITIVE`.
 
-**E7 — Puntata minima.**
-- Quote di E1, passo 1, minimo 25 sulla gamba "2": l'unico candidato (48 / 28 / 24) ha 24 < 25 ⇒ inammissibile.
-- ⇒ `MIN_STAKE = FAIL`, `NET_PROFIT = FAIL` ⇒ THEORETICAL.
+**E7 — Puntata minima.** Quote di E1, passo 1, minimo 25 dichiarato sulla gamba "2".
+- L'unico candidato (48 / 28 / 24, `K̂ = 100`) ha 24 < 25 ⇒ escluso `BELOW_MIN_STAKE`.
+- Nessun candidato ammissibile ⇒ `MIN_STAKE = FAIL`, `NET_PROFIT = FAIL` ⇒ THEORETICAL.
 
-**E8 — S-B lordo positivo, netto negativo.**
+**E7u — Passo o minimo sconosciuti.** Quote di E1.
+- (a) Passo UNKNOWN sulla gamba "X": nessun arrotondamento, `ROUNDING = UNKNOWN`, `NET_PROFIT = UNKNOWN` ⇒ THEORETICAL / `CHECK_UNKNOWN`. Nessun passo 0,01 sostituito.
+- (b) Passo 1 noto e minimo UNKNOWN: arrotondamento eseguito (`P̂_min = 0,80`, `K̂ = 100`), ma `MIN_STAKE = UNKNOWN` ⇒ THEORETICAL / `CHECK_UNKNOWN`. Nessun minimo 0 sostituito.
+- In entrambi i casi: mai VALIDATED.
+
+**E8 — S-B lordo positivo, netto negativo.** Profilo P001.
 - BACK 2,20 e LAY 2,16 al 5%.
 - Lordo `t*_lordo = 500/589 = 0,848896`.
-- Netto `t* = −1000/2331 = −0,429000` (liability 54,740455), uguale all'identità complementare.
+- Netto continuo `t* = −1000/2331 = −0,429000` (liability 54,740455), uguale all'identità complementare.
+- Arrotondamento: 3 candidati su 4 esclusi per `K̂ > 100`. Scelto 45,25 / 47,19 con `K̂ = 99,9904` e `P̂_min = −0,440400`.
 - ⇒ THEORETICAL / `NET_NOT_POSITIVE`.
 
-**E9 — Quote identiche (degenere).** 3,00 / 3,00 / 3,00: `S = 1` esatto, `t* = 0` ⇒ nessun arbitraggio, niente registrato.
+**E9 — Quote identiche (degenere).** 3,00 / 3,00 / 3,00: `S = 1` esatto, `t* = 0` ⇒ nessun arbitraggio,
+niente registrato. L'arrotondamento non viene eseguito perché manca il lordo positivo. Per verifica:
+il migliore candidato entro T dà `P̂_min = 0` con `K̂ = 99,99`.
 
-**E10 — S-B senza margine (degenere).** BACK 2,00 e LAY 2,00 senza commissioni: `t* = 0`, puntate 50 / 50, liability 50 ⇒ nessun arbitraggio.
+**E10 — S-B senza margine (degenere).** BACK 2,00 e LAY 2,00 senza commissioni: `t* = 0`, puntate
+50 / 50, liability 50, `K = 100` ⇒ nessun arbitraggio.
 
-**E11 — Margine negativo.** 1,25 / 6,00 / 15,00: `S = 1,033333`, `t* = −3,225806` ⇒ nessun arbitraggio.
+**E11 — Margine negativo.** 1,25 / 6,00 / 15,00: `S = 1,033333`, `t* = −100/31 = −3,225806` ⇒ nessun
+arbitraggio. Per verifica: il migliore candidato entro T dà −3,2375 con `K̂ = 100`.
+
+**Verifica finale (rev. 3).** Tutti gli esempi E1–E11 sono stati ricalcolati in frazioni:
+- nessun candidato scelto supera `T = 100`;
+- gli esempi con `net_positive` dopo l'arrotondamento sono E1, E3 (entrambe le basi) ed E4, tutti con passo e minimo noti (P1/P001). Sono gli unici che potrebbero diventare VALIDATED, se anche tutti gli altri controlli fossero PASS;
+- nessun esempio con passo o minimo ignoto può superare THEORETICAL (E7u).
 
 ---
 
@@ -301,16 +378,18 @@ equivalenza venga dedotta.
 
 **M7 Unità e vincoli di capacità (ADR-029, ADR-022).**
 - Quattro vincoli separati per bookmaker o quota, ognuno con `{valore, denominazione, stato, fonte}`:
-  - passo di puntata;
-  - puntata minima;
+  - passo di puntata: **obbligatorio per arrotondare**; UNKNOWN ⇒ `ROUNDING = UNKNOWN` (bloccante);
+  - puntata minima: UNKNOWN ⇒ `MIN_STAKE = UNKNOWN` (bloccante);
   - puntata massima (limite);
   - liquidità disponibile (exchange; per una LAY si confronta la puntata accettata `s_j`, mentre la liability è mostrata separatamente).
 - Denominazione `SIM_UNITS` (profili simulati) oppure una valuta; in F1 solo `SIM_UNITS`.
+- **Profili SIMULATION**: ogni bookmaker simulato del simulatore di riferimento dichiara passo e minimo con stato KNOWN. Un test lo verifica sul profilo caricato. Nessun valore viene inserito dal codice come default. Profili con passo o minimo UNKNOWN esistono solo nei dati di test dedicati (E7u), marcati come tali.
 - Conversione da valuta a unità solo con `unit_value` dichiarato in `config_version`; senza dichiarazione il vincolo è UNKNOWN.
 - Esiti:
   - liquidità nota insufficiente ⇒ `LIQUIDITY = FAIL`;
   - limite noto insufficiente ⇒ `LIMIT = FAIL`;
-  - liquidità o limite ignoti ⇒ WARN "capacità non nota".
+  - liquidità o limite ignoti ⇒ WARN "capacità non nota" (ADR-022, invariato: non entrano nel calcolo del profitto, solo nella capacità);
+  - passo o minimo ignoti ⇒ UNKNOWN bloccante: entrano nel calcolo del profitto netto su puntate effettive, quindi nessun default (ADR-022 rev. 0.2.3).
 
 **M8 Arrotondamento.** §1.9.
 
@@ -344,9 +423,9 @@ equivalenza venga dedotta.
   - natura;
   - `FRESHNESS`, `ALIGNMENT`, `CLOCK_SKEW`, `AVAILABILITY`;
   - `ROLE`, `LICENSE_REGIME`;
-  - `SOLVER`, `ROUNDING`, `LIQUIDITY`, `LIMIT`, `MIN_STAKE`;
+  - `SOLVER`, `ROUNDING`, `CAPITAL`, `LIQUIDITY`, `LIMIT`, `MIN_STAKE`;
   - `NET_PROFIT`.
-- Controlli non bloccanti (WARN): capacità non nota, passo o minimo ignoti, disponibilità operativa UNKNOWN o LIMITED.
+- Controlli non bloccanti (WARN): liquidità o limite non noti, disponibilità operativa UNKNOWN o LIMITED. Passo e minimo ignoti **non** sono WARN: sono UNKNOWN bloccanti.
 
 **M11 Validazione temporale (ADR-031, ipotesi non calibrate).**
 - Età alla fonte `≤ 120 s`; età della copia `≤ 180 s`; allineamento tra le gambe `≤ 30 s`; pre-partita `≤ kickoff − 60 s`. Il live è disabilitato.
@@ -405,7 +484,7 @@ Esecuzione:
 
 | # | Caso | File di test pianificato | Tipo | DB | AC |
 |---|---|---|---|---|---|
-| 1 | Esempi E1–E11 ed A1–A5 esatti | `unit/test_examples_f1.py` | unit | — | AC-F1-02, 22 |
+| 1 | Esempi E1–E11 ed E7u esatti (rev. 3), A1–A4; A5 secondo E5 | `unit/test_examples_f1.py` | unit | — | AC-F1-02, 22 |
 | 2 | Motore semplificato P1, P9, P10 | `property/test_simple_engine.py` | property | — | AC-F1-01 |
 | 3 | Equivalenza semplificato ≡ generale, uguaglianza esatta (P2) | `property/test_engine_equivalence.py` | property | — | AC-F1-14 |
 | 4 | LAY ≡ BACK complementare (P3); monotonia (P4); netto ≤ lordo (P6); liability e K (P8) | `property/test_general_engine.py` | property | — | AC-F1-14 |
@@ -416,7 +495,12 @@ Esecuzione:
 | 9 | Quote identiche (E9) e pareggi deterministici nella scelta | `scenario/test_identical_odds.py` | scenario | sì | AC-F1-18 |
 | 10 | Margini positivi, nulli, negativi (E1, E9, E11) | `scenario/test_margins.py` | scenario | sì | AC-F1-18 |
 | 11 | Commissioni differenti: basi, aliquote BACK ≠ LAY, A4/E3, `stake_fee_on_void` | `unit/test_fee_bases.py` | unit | — | AC-F1-02, 18 |
-| 12 | Arrotondamento: E5, E6, E7; P7; guardia `n > 6` ⇒ UNKNOWN; passo ignoto ⇒ WARN | `unit/test_rounding.py`, `property/test_rounding.py` | unit + property | — | AC-F1-16 |
+| 12 | Arrotondamento: E2–E8 con tutti i candidati e i motivi di esclusione; P7; guardia `n > 6` ⇒ UNKNOWN | `unit/test_rounding.py`, `property/test_rounding.py` | unit + property | — | AC-F1-16 |
+| 36 | **Capitale massimo**: per ogni valutazione salvata `K̂ ≤ T` in razionali esatti; E4 (scelto `K̂ = 99,991`, esclusi 100,002 / 100,001 / 100,012) ed E5 (+0,50 con `K̂ = 102` escluso ⇒ THEORETICAL); property su input casuali (S-A, S-B, commissioni, passi 0,01…5): nessun candidato scelto con `K̂ > T`, il candidato "tutto per difetto" è sempre entro T, T invariato; CHECK del database `capital_units <= total_stake_target` | `property/test_capital_cap.py`, `scenario/test_capital_cap.py`, `integration/test_arb_eval_check.py::test_capital_cap_constraint` | property + scenario + DB | sì | AC-F1-28 |
+| 37 | **Passo sconosciuto** (E7u-a): nessun arrotondamento, nessun 0,01 sostituito; `ROUNDING = UNKNOWN`, `NET_PROFIT = UNKNOWN` ⇒ THEORETICAL / `CHECK_UNKNOWN`, mai VALIDATED; valutazione salvata senza candidati | `scenario/test_unknown_step.py` | scenario | sì | AC-F1-29 |
+| 38 | **Minimo sconosciuto** (E7u-b): arrotondamento sul passo noto, nessun minimo 0 sostituito; `MIN_STAKE = UNKNOWN` ⇒ THEORETICAL / `CHECK_UNKNOWN`, mai VALIDATED | `scenario/test_unknown_min_stake.py` | scenario | sì | AC-F1-29 |
+| 39 | Profilo SIMULATION di riferimento: ogni bookmaker simulato ha passo e minimo KNOWN e dichiarati; nessun default nel codice (test di architettura: nessuna costante di passo o minimo nei moduli del motore) | `contract/test_sim_profiles.py`, `architecture/test_no_capacity_defaults.py` | contratto + architettura | sì | AC-F1-29 |
+| 40 | Property: ogni valutazione VALIDATED o SUSPICIOUS ha passo e minimo KNOWN su tutte le gambe e `K̂ ≤ T` | `property/test_validated_requirements.py` | property + DB | sì | AC-F1-28, 29 |
 | 13 | Liquidità insufficiente, limite insufficiente, capacità ignota | `scenario/test_capacity.py` | scenario | sì | AC-F1-18 |
 | 14 | Gamba non disponibile: SUSPENDED; bookmaker UNAVAILABLE; istanza aperta ⇒ EXPIRED | `scenario/test_leg_unavailable.py` | scenario | sì | AC-F1-05, 18 |
 | 15 | Quote obsolete, non sincronizzate, CLOCK_SKEW, `observed_at` mancante | `scenario/test_staleness_alignment.py` | scenario | sì | AC-F1-05 |
@@ -445,9 +529,10 @@ Esecuzione:
 
 ## 5. Criteri di accettazione
 
-AC-F1-01…17 di PLAN.md restano validi, con queste precisazioni:
+AC-F1-01…17 di PLAN.md restano validi, con queste precisazioni (che prevalgono sul testo di PLAN.md):
 - AC-F1-02 include E1–E11;
 - AC-F1-10 rimanda alla specifica M15;
+- **AC-F1-16 (riformulato, rev. 3)**: profitto salvato = profitto ricalcolato sulle puntate arrotondate; tutti i candidati enumerati e registrati con `K̂` e motivo di esclusione; scelta = miglior `P̂_min` tra i candidati con `K̂ ≤ T` (P7); esempio A5/E5: −0,10 scelto, +0,50 escluso perché `K̂ = 102 > T`; passo ignoto ⇒ `ROUNDING = UNKNOWN` (non più WARN);
 - AC-F1-14 richiede uguaglianza esatta.
 
 Nuovi criteri:
@@ -458,12 +543,14 @@ Nuovi criteri:
 | AC-F1-19 | Ogni soluzione ha un certificato primale-duale verificato in razionali esatti; simplesso ≡ enumerazione dei vertici su ≥ 500 problemi, inclusi i degeneri; nessun float nei moduli del motore |
 | AC-F1-20 | Valutazioni identiche byte per byte tra SQLite e PostgreSQL, tra Python 3.11/3.12/3.13 e tra due esecuzioni; ricostruzione R1 dalla lineage |
 | AC-F1-21 | Nessun segnale, evento di outbox o notifica prodotto in F1; tutti gli output SIMULATED con `context = SIMULATION` e `real_world_eligible = false` |
-| AC-F1-22 | Gli esempi E1–E11 sono riprodotti esattamente (valori razionali di §2) |
+| AC-F1-22 | Gli esempi E1–E11 ed E7u sono riprodotti esattamente (valori razionali di §2, rev. 3) |
 | AC-F1-23 | Ogni struttura diversa da S-A e S-B è rifiutata con errore esplicito e nessuna riga salvata |
 | AC-F1-24 | Regimi di licenza: il database rifiuta licenze SIMULATION su bookmaker reali, licenze ADM su bookmaker simulati, `SIMULATED_ACTIVE` in regime ADM e `VERIFIED_*` in regime SIMULATION |
 | AC-F1-25 | Nessuna conversione monetaria implicita: output in unità teoriche; vincolo in valuta senza `unit_value` dichiarato ⇒ UNKNOWN |
 | AC-F1-26 | Ogni decisione referenzia la `config_version` delle soglie, marcata `UNCALIBRATED_HYPOTHESIS` |
 | AC-F1-27 | Superamento del budget di tempo ⇒ nessuna valutazione salvata e ciclo FAILED `DECISION_BUDGET_EXCEEDED`; mai VALIDATED da un calcolo incompleto |
+| AC-F1-28 | **Capitale massimo**: nessuna valutazione salvata ha `K̂ > T` (verifica in razionali esatti nel motore e vincolo CHECK nel database); E4 ed E5 riprodotti esattamente come in §2 (rev. 3); `T` costante (100) in tutte le valutazioni F1 |
+| AC-F1-29 | **Passo e minimo**: nessun default numerico nel codice; passo UNKNOWN ⇒ `ROUNDING = UNKNOWN`; minimo UNKNOWN ⇒ `MIN_STAKE = UNKNOWN`; in entrambi i casi mai VALIDATED né SUSPICIOUS, su SQLite e PostgreSQL; tutti i profili SIMULATION di riferimento dichiarano passo e minimo KNOWN |
 
 ---
 
@@ -489,7 +576,7 @@ Migrazione `0002_f1_arbitrage`:
 - `bookmaker_license` (con `regime`);
 - `bookmaker_role`, `bookmaker_operational_note`;
 - `arb_opportunity`;
-- `arb_evaluation` (`context`, `real_world_eligible`, certificato, candidati, `candidates_excluded_by_k_top`);
+- `arb_evaluation` (`context`, `real_world_eligible`, certificato, candidati con `K̂` e motivo di esclusione, `candidates_excluded_by_k_top`; CHECK `capital_units <= total_stake_target`);
 - `arb_leg` (puntata, liability);
 - `arb_scenario_result` (`G`, `F_op`, `F_mkt`, `N`);
 - vincoli CHECK e trigger.
@@ -502,7 +589,7 @@ La migrazione includerà anche la nuova colonna di natura dei bookmaker. Fine la
 
 | # | Problema | Effetto | Quando |
 |---|---|---|---|
-| P1 | ARCHITECTURE §3.3.3 e §3.3.4 e DATA_MODEL §6 descrivono ancora il solutore in virgola mobile e lo schema v0.2.1 | Incoerenza documentale; questo piano e gli ADR rev. 0.2.2 prevalgono | Allineamento (v0.2.2 dell'architettura) all'inizio di F1, se approvato |
+| P1 | Testi da allineare: ARCHITECTURE §3.3.3 (solutore in virgola mobile); §3.3.4 (passo ignoto 0,01 + WARN; nessun limite `K̂ ≤ T`); Appendice A5 (+0,50 con K = 102); PLAN.md AC-F1-16 (A5 +0,50; passo ignoto ⇒ WARN); DATA_MODEL §6 (schema v0.2.1) | Incoerenza documentale; questo piano (rev. 3) e gli ADR rev. 0.2.3 prevalgono | Non modificati in questa revisione (istruzione: solo F1_PLAN.md e ADR.md); allineamento all'inizio di F1, se approvato |
 | P2 | L'arrotondamento esplora l'intorno a reticolo (≤ 8 candidati), non tutta la griglia | Possibili opportunità perse; mai sovrastimate | Eventuale ricerca globale da valutare dopo F1 |
 | P3 | `K_top = 3` limita le combinazioni esplorate | Possibili opportunità perse (conteggio salvato); mai false | Da rivedere con dati reali (F3) |
 | P4 | Soglie M11 e M12 non calibrate | Classi simulate non indicative della realtà | F3 (OI-16) |
@@ -513,7 +600,22 @@ La migrazione includerà anche la nuova colonna di natura dei bookmaker. Fine la
 
 ---
 
-## 8. Conferma
+## 8. Modifiche della rev. 3
+
+| Sezione | Modifica |
+|---|---|
+| Intestazione, §0 | rev. 3; decisioni 11 (capitale massimo) e 12 (passo e minimo senza default) |
+| §1.2 | `K = T` nel programma continuo, `K̂ ≤ T` dopo l'arrotondamento |
+| §1.9 | Riscritta: dati obbligatori senza default; procedura in 6 passi con capitale esatto ed esclusione `K̂ > T`; motivi di esclusione; dimostrazioni di copertura completa, non vuotezza (candidato per difetto) e `K̂ ≤ T` |
+| §2 | Profili P1 e P001 dichiarati; E2, E3 ed E8 con arrotondamento; E4 ricalcolato (`K̂ = 99,991`, `P̂_min = 0,889500`); E5 ricalcolato (−0,10, THEORETICAL; +0,50 escluso); E6 con `K̂` ed esclusioni; nuovo E7u (passo o minimo sconosciuti); E9 ed E11 con verifica; verifica finale |
+| §3 M7 | Passo e minimo obbligatori, UNKNOWN bloccante; profili SIMULATION con valori KNOWN; nessun default nel codice |
+| §3 M10 | Nuovo controllo `CAPITAL`; passo e minimo ignoti tolti dai WARN |
+| §4 | Riga 1 e riga 12 aggiornate; nuove righe 36–40 (capitale massimo, passo sconosciuto, minimo sconosciuto, profili, requisiti di VALIDATED) su SQLite e PostgreSQL |
+| §5 | AC-F1-16 riformulato; AC-F1-22 esteso; nuovi AC-F1-28 e AC-F1-29 |
+| §6 | CHECK `capital_units <= total_stake_target` su `arb_evaluation` |
+| §7 | P1 esteso ai testi da allineare |
+
+## 9. Conferma
 
 Nessun codice F1 è stato scritto. Gli esempi numerici sono stati verificati con uno script temporaneo
 nello scratchpad della sessione, esterno al repository e non parte dell'applicazione. Nessun modulo

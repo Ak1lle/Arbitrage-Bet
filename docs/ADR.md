@@ -1,6 +1,6 @@
 # Registro delle decisioni architetturali (ADR)
 
-Versione 0.2.2 (revisione del piano F1) · 2026-12-04. Formato: contesto → decisione → conseguenze. Stato: **Proposta** finché
+Versione 0.2.3 (revisione del piano F1, rev. 3) · 2026-12-04. Formato: contesto → decisione → conseguenze. Stato: **Proposta** finché
 l'architettura non è approvata; poi **Accettata**. Un ADR *accettato* non si modifica: si sostituisce
 con uno nuovo (`Sostituisce` / `Sostituito da`). Gli ADR ancora in stato Proposta possono essere
 rivisti: la colonna "Rev." indica l'ultima revisione.
@@ -31,14 +31,14 @@ non sostituiscono l'approvazione complessiva dell'architettura.
 | 019 | Matrice dei punteggi unica; coda decomposta senza perdite né rinormalizzazione | Proposta | 0.2.1 |
 | 020 | Dati a precisione temporale ridotta | Proposta | 0.2 |
 | 021 | Il prototipo v0.1 è uno spike | Proposta | 0.2.1 |
-| 022 | Limiti di puntata ignoti; vincoli di capacità rappresentati separatamente | Accettata (decisione dell'utente, revisione F1) | 0.2.2 |
+| 022 | Limiti di puntata ignoti; vincoli di capacità separati; passo e minimo ignoti ⇒ UNKNOWN bloccante, nessun default | Accettata (decisione dell'utente, revisione F1) | 0.2.3 |
 | 023 | Decimal per quote e importi; nessun float nei calcoli decisionali | Accettata (decisione dell'utente, revisione F1) | 0.2.2 |
-| 024 | Motore semplificato all-BACK e motore generale a matrice di payoff | Accettata (decisione dell'utente, revisione F1) | 0.2.2 |
+| 024 | Motore semplificato all-BACK e motore generale a matrice di payoff; arrotondamento con `K̂ ≤ T` | Accettata (decisione dell'utente, revisione F1) | 0.2.3 |
 | 025 | Integrità della lineage e livelli di riproducibilità | Proposta | 0.2.1 |
 | 026 | PR #1: chiusura senza merge, branch conservato come storico | **Proposta, non decisa** | 0.2.1 |
 | 027 | Consegne UNCERTAIN: nessun reinvio automatico per default | **Proposta, non decisa** | 0.2.1 |
 | 028 | Solutore lineare interno in aritmetica razionale esatta con certificato primale-duale | Accettata (decisione dell'utente, revisione F1) | 0.2.2 |
-| 029 | Unità teoriche di capitale; valuta e conversione solo come parametri espliciti | Accettata (decisione dell'utente, revisione F1) | 0.2.2 |
+| 029 | Unità teoriche di capitale; T = 100 è un massimo anche dopo l'arrotondamento; valuta solo come parametro esplicito | Accettata (decisione dell'utente, revisione F1) | 0.2.3 |
 | 030 | Perimetro F1: solo le strutture di copertura S-A e S-B; ogni altra rifiutata | Accettata (decisione dell'utente, revisione F1) | 0.2.2 |
 | 031 | Soglie di validazione F1 come ipotesi non calibrate, versionate e nella lineage | Accettata (decisione dell'utente, revisione F1) | 0.2.2 |
 | 032 | Budget di tempo della fase decisionale: atomicità, nessun risultato parziale | Accettata (decisione dell'utente, revisione F1) | 0.2.2 |
@@ -149,18 +149,24 @@ non sostituiscono l'approvazione complessiva dell'architettura.
 - **Decisione**: il codice della PR #1 è un riferimento, non la base consegnata. Può essere riusato modulo per modulo solo se supera i criteri v0.2.1 (ARCHITECTURE §11).
 - **Conseguenze**: il destino della PR #1 è oggetto della proposta ADR-026; la PR #1 non viene modificata.
 
-### ADR-022 — Limiti di puntata ignoti; vincoli di capacità separati (rev. 0.2.2)
-- **Decisione**: i limiti sono `KNOWN` solo se forniti dalla fonte; altrimenti `UNKNOWN` → controllo WARN "capacità non nota", mai inventati. Liquidità dell'exchange, puntata massima, puntata minima e passo di puntata sono **quattro vincoli distinti**, ognuno con valore, denominazione (unità simulate o valuta), stato KNOWN/UNKNOWN e fonte; la conversione verso le unità teoriche segue ADR-029.
-- **Conseguenze**: nessun segnale dichiara una capacità che il sistema non conosce.
+### ADR-022 — Limiti ignoti; vincoli di capacità separati; nessun default per passo e minimo (rev. 0.2.3)
+- **Decisione**: nessun valore sconosciuto viene inventato o sostituito con un default numerico. Liquidità dell'exchange, puntata massima, puntata minima e passo di puntata sono **quattro vincoli distinti**, ognuno con valore, denominazione (unità simulate o valuta), stato KNOWN/UNKNOWN e fonte; la conversione verso le unità teoriche segue ADR-029.
+  - **Liquidità e puntata massima** UNKNOWN ⇒ controllo WARN "capacità non nota" (non concorrono al calcolo del profitto, solo alla capacità).
+  - **Passo di puntata** UNKNOWN ⇒ l'arrotondamento non viene eseguito: `ROUNDING = UNKNOWN` e `NET_PROFIT = UNKNOWN` (bloccanti). Il valore 0,01 previsto dalla rev. 0.2.2 del piano è **eliminato**.
+  - **Puntata minima** UNKNOWN ⇒ `MIN_STAKE = UNKNOWN` (bloccante). Il valore 0 previsto dalla rev. 0.2.2 del piano è **eliminato**.
+  - Un'opportunità con passo o minimo UNKNOWN su una qualsiasi gamba non può essere VALIDATED né SUSPICIOUS.
+  - Ogni bookmaker del profilo SIMULATION di riferimento dichiara passo e minimo con stato KNOWN; profili con valori UNKNOWN esistono solo nei dati di test dedicati.
+- **Conseguenze**: nessun segnale dichiara una capacità che il sistema non conosce; test su SQLite e PostgreSQL per passo e minimo sconosciuti (F1_PLAN AC-F1-29); test di architettura che vieta costanti di passo o minimo nel motore. ARCHITECTURE §3.3.4 ("passo ignoto ⇒ 0,01 e WARN") è superato da questo ADR.
 
 ### ADR-023 — Decimal per quote e importi; nessun float nei calcoli decisionali (rev. 0.2.2)
 - **Decisione**: quote, commissioni, puntate, liability e profitti in `Decimal` (NUMERIC su PostgreSQL). Il solutore delle puntate lavora in **razionali esatti** (ADR-028): **nessun float** in alcun calcolo che concorra a una decisione del motore di arbitraggio (lordo, netto, classe, controlli). Il float resta ammesso solo nei modelli statistici (F6, livello R2).
 - **Conseguenze**: su SQLite i decimali si salvano come stringa normalizzata; i valori razionali non decimali (es. `400/447`) si salvano anche in forma esatta `p/q` nel payload canonico; test di architettura che vieta `float` nei moduli del motore.
 
-### ADR-024 — Motore semplificato all-BACK e motore generale a matrice di payoff (rev. 0.2.2)
+### ADR-024 — Motore semplificato all-BACK e motore generale a matrice di payoff (rev. 0.2.3)
 - **Contesto**: `S = Σ 1/o` e `S < 1` valgono solo per coperture di sole BACK su esiti mutuamente esclusivi ed esaustivi.
-- **Decisione**: due motori. Il **semplificato** (formule originali, in razionali esatti) si usa solo sotto le condizioni di ARCHITECTURE §3.3.2 e **rifiuta con errore** ogni input fuori condizione, in particolare qualunque gamba LAY. Il **generale** calcola per ogni scenario payoff BACK e LAY, liability, commissioni per operazione e sul netto di mercato, profitto netto, minimo su `Ω_main`, verifica su `Ω_irr` e completezza della copertura; le puntate ottime vengono dal solutore esatto di ADR-028, poi arrotondate sul passo con enumerazione completa dei candidati (F1_PLAN §M8) e **rivalutate in Decimal**: si salva solo il profitto ricalcolato sulle puntate arrotondate.
-- **Conseguenze**: esempi A1–A5 ed E1–E11 (F1_PLAN §2) e property test P1–P11 come criteri F1; dove entrambi si applicano i due motori coincidono **esattamente** (uguaglianza di razionali, non tolleranza).
+- **Decisione**: due motori. Il **semplificato** (formule originali, in razionali esatti) si usa solo sotto le condizioni di ARCHITECTURE §3.3.2 e **rifiuta con errore** ogni input fuori condizione, in particolare qualunque gamba LAY. Il **generale** calcola per ogni scenario payoff BACK e LAY, liability, commissioni per operazione e sul netto di mercato, profitto netto, minimo su `Ω_main`, verifica su `Ω_irr` e completezza della copertura; le puntate ottime vengono dal solutore esatto di ADR-028.
+- **Arrotondamento** (rev. 0.2.3): tutti i candidati per difetto/per eccesso sono enumerati (≤ 8 in F1); per ognuno il capitale impegnato `K̂` è ricalcolato in razionali esatti e **ogni candidato con `K̂ > T` è scartato** (motivo `CAPITAL_EXCEEDED`), come quelli con puntata nulla o sotto il minimo noto; tra gli ammissibili si sceglie il `P̂_min` netto più alto, con parità risolta da `K̂` minore e ordine lessicografico. Il candidato "tutto per difetto" rispetta sempre `K̂ ≤ T`. Nessun candidato ammissibile ⇒ nessuna opportunità VALIDATED. Si salva solo il profitto ricalcolato in Decimal sulle puntate arrotondate, insieme a tutti i candidati e ai motivi di esclusione.
+- **Conseguenze**: esempi E1–E11 ed E7u (F1_PLAN §2, rev. 3) e property test P1–P11 come criteri F1; l'esempio A5 di ARCHITECTURE (+0,50 con K = 102) è superato da E5 (−0,10, THEORETICAL); dove entrambi si applicano i due motori coincidono **esattamente** (uguaglianza di razionali, non tolleranza).
 
 ### ADR-025 — Integrità della lineage e livelli di riproducibilità
 - **Contesto**: `decision_input(fact_table, fact_id)` era un riferimento polimorfico non verificabile dal database; la v0.2 prometteva ricostruzioni bit-identiche senza condizioni.
@@ -183,9 +189,9 @@ non sostituiscono l'approvazione complessiva dell'architettura.
 - **Riproducibilità**: l'output dipende solo da input esatti e da regole deterministiche (nessuna iterazione su insiemi non ordinati, nessun seme, nessuna dipendenza da piattaforma o librerie numeriche): livello **R1** su qualunque macchina, database e versione di Python supportata. Verificata in CI confrontando byte per byte le valutazioni tra SQLite e PostgreSQL e tra Python 3.11–3.13, e con la ricostruzione dalla lineage.
 - **Conseguenze**: ADR-023 e ADR-024 rev. 0.2.2; ARCHITECTURE §3.3.3 ("il solutore lavora in virgola mobile") va allineato nella prossima revisione dell'architettura.
 
-### ADR-029 — Unità teoriche di capitale; valuta solo come parametro esplicito
-- **Decisione** (approvata dall'utente): il motore lavora in **unità teoriche** con capitale impegnato di riferimento `T = 100`. Nessuna conversione monetaria è implicita o intrinseca al motore. Valuta (`currency`) e valore dell'unità (`unit_value`) sono parametri **espliciti** di configurazione, senza default; un vincolo espresso in valuta (passo, minimo, massimo, liquidità) si converte in unità solo se `unit_value` è dichiarato per quella valuta, altrimenti è trattato come UNKNOWN. In F1 i vincoli dei bookmaker simulati sono dichiarati direttamente in **unità simulate** (`SIM_UNITS`), senza valuta. Ogni risultato è etichettato "teorico" e "simulato".
-- **Conseguenze**: nessun importo in euro appare negli output F1; il test di linguaggio verifica le etichette.
+### ADR-029 — Unità teoriche di capitale; T come massimo; valuta solo come parametro esplicito (rev. 0.2.3)
+- **Decisione** (approvata dall'utente): il motore lavora in **unità teoriche** con capitale impegnato di riferimento `T = 100`, che è anche il **massimo**: `K = T` nel programma continuo e `K̂ ≤ T` dopo l'arrotondamento, verificato in razionali esatti, senza tolleranze; T non viene mai modificato per adattarlo ai risultati. Nessuna conversione monetaria è implicita o intrinseca al motore. Valuta (`currency`) e valore dell'unità (`unit_value`) sono parametri **espliciti** di configurazione, senza default; un vincolo espresso in valuta si converte in unità solo se `unit_value` è dichiarato per quella valuta, altrimenti è UNKNOWN (con gli effetti di ADR-022). In F1 i vincoli dei bookmaker simulati sono dichiarati direttamente in **unità simulate** (`SIM_UNITS`), senza valuta. Ogni risultato è etichettato "teorico" e "simulato".
+- **Conseguenze**: nessun importo in euro appare negli output F1; vincolo CHECK `capital_units <= total_stake_target` su `arb_evaluation`; il test di linguaggio verifica le etichette.
 
 ### ADR-030 — Perimetro F1: strutture di copertura supportate
 - **Decisione** (approvata dall'utente): in F1 sono supportate **solo** S-A (tre BACK su 1, X, 2 in tre gambe distinte) e S-B (BACK + LAY sulla stessa selezione, LAY su exchange). Il classificatore di struttura restituisce `UNSUPPORTED_STRUCTURE` per qualunque altra combinazione e il motore **rifiuta** l'input senza produrre risultati parziali. Estensioni richiedono una nuova approvazione.
