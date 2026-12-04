@@ -1,19 +1,20 @@
-# Piano di sviluppo rivisto — v0.2
+# Piano di sviluppo rivisto — v0.2.1
 
-Data: 2026-12-04. Nessuna fase è iniziata con la semantica v0.2. Ogni fase si chiude solo quando
-**tutti** i suoi criteri di accettazione sono verificati da test eseguiti in CI (report allegato).
+Data: 2026-12-04. **Nessuna fase è iniziata**: F0 parte solo dopo l'approvazione esplicita
+dell'utente. Ogni fase si chiude quando **tutti** i suoi criteri di accettazione sono verificati da
+test eseguiti in CI (report allegato).
 
 ## 1. Fasi e dipendenze
 
 | Fase | Contenuto | Dipende da | Richiede approvazione esterna |
 |---|---|---|---|
-| **F0** | Fondamenta: tempi, provenienza, lineage, repository point-in-time, contratto provider, outbox (scheletro), lock, Alembic, SQLite + PostgreSQL, CI | — | No |
-| **F1** | Arbitraggio 1X2 su dati simulati: ruleset, fee, calcolo, 4 classi, validazione, storico gambe, test anti-leakage | F0 | No |
-| **F2** | Segnali v0.2 (CANDIDATE…EXPIRED, versioni), outbox Telegram completa, dashboard minima con composizione e lineage | F1 | No (Telegram solo con token dell'utente in `.env`) |
-| **F3** | Dati reali Fase A in sola lettura: provider approvati, test di contratto su risposte registrate, misure di freschezza | F2 + **approvazione fonti** | **Sì** |
-| **F4** | Over/Under e BTTS (ruleset, push, linee), poi eventuale riattivazione di AH/DNB/DC | F1 (F3 per dati reali) | No |
-| **F5** | Valutazione arbitraggio: esiti per gamba, persistenza, report di qualità | F2, risultati (F3 per reali) | No |
-| **F6** | Statistical Engine: Poisson, Dixon-Coles, Elo, matrice unica, incertezza, backtest walk-forward | F0, storico risultati | Sì, se servono fonti storiche/xG |
+| **F0** | Fondamenta: tempi, provenienza, `fact_registry` e lineage con integrità, repository point-in-time, contratto provider, **schema e scrittura transazionale dell'outbox**, lease con heartbeat e fencing, Alembic, SQLite + PostgreSQL, CI | Approvazione dell'architettura | No |
+| **F1** | Arbitraggio 1X2 su dati simulati: scenari, ruleset, fee, motore semplificato e generale (BACK/LAY), arrotondamenti, classificazione lordo/netto, validazione, tre dimensioni del bookmaker, storico gambe, anti-leakage | F0 | No |
+| **F2** | Segnali (CANDIDATE…EXPIRED, versioni), **Notifier completo** (consegna, retry, UNCERTAIN, riconciliazione, Telegram), dashboard minima con composizione e lineage | F1 | Telegram solo con token dell'utente in `.env`; politica UNCERTAIN da decidere (ADR-027) |
+| **F3** | Dati reali Fase A in sola lettura: provider approvati, test di contratto su risposte registrate, misure di freschezza | F2 + **approvazione fonti** (oggi nessuna) | **Sì** |
+| **F4** | Over/Under e BTTS (scenari dalla griglia, push, linee), poi eventuale riattivazione di AH/DNB/DC | F1 (F3 per dati reali) | No |
+| **F5** | Valutazione arbitraggio: esiti per gamba BACK/LAY, persistenza, report di qualità | F2, risultati (F3 per reali) | No |
+| **F6** | Statistical Engine: Poisson, Dixon-Coles, Elo, matrice unica con coda decomposta, incertezza, backtest walk-forward | F0, storico risultati | Sì, se servono fonti storiche/xG |
 | **F7** | Value Engine e CLV | F6, closing line (F3) | No |
 | **F8** | News Intelligence | F2 | Sì (fonti) |
 | **F9** | Produzione: PostgreSQL, scheduler, backup, monitoraggio, conservazione dati | F2 (+ fasi attive) | Sì (hosting) |
@@ -21,6 +22,7 @@ Data: 2026-12-04. Nessuna fase è iniziata con la semantica v0.2. Ogni fase si c
 
 ```mermaid
 flowchart LR
+    AP{{Approvazione architettura}} --> F0
     F0 --> F1 --> F2 --> F3
     F1 --> F4
     F2 --> F5
@@ -36,60 +38,81 @@ flowchart LR
 
 La raccolta di risultati e closing line parte con F3 anche se F6/F7 arrivano dopo (ADR-003).
 
-## 2. Riuso del prototipo (ADR-021)
+## 2. Riuso del prototipo (ADR-021; destino della PR #1 proposto in ADR-026)
 
 | Componente del prototipo | Destino | Condizione |
 |---|---|---|
-| `markets/spec.py`, `settlement.py`, `covers.py` | Candidati al riuso in F1 | Passaggio a Decimal; ruleset per bookmaker; test v0.2 |
-| `arbitrage/calculator.py` | Riuso in F1 | Fee per operazione, gambe LAY, arrotondamenti; property test |
-| `arbitrage/validation.py`, `detector.py` | Riscrittura parziale in F1 | 4 classi, `as_of`, lineage, allineamento temporale |
-| `collectors/*`, `entity_resolution.py` | Riuso in F0/F1 | Quattro tempi, idempotenza, transazione per provider |
-| `simulation/*` | Riuso in F0 | Emissione di `observed_at`, `time_precision`, palpable error iniettabili |
+| `markets/spec.py`, `settlement.py`, `covers.py` | Candidati al riuso in F1 | Decimal; ruleset per bookmaker; generatore di scenari con property test di partizione |
+| `arbitrage/calculator.py` | Riuso parziale in F1 come motore semplificato | Condizioni d'uso esplicite; il motore generale è nuovo |
+| `arbitrage/validation.py`, `detector.py` | Riscrittura parziale in F1 | Lordo/netto, 4 classi, `as_of`, lineage, allineamento temporale |
+| `collectors/*`, `entity_resolution.py` | Riuso in F0/F1 | Quattro tempi, idempotenza, transazione per provider con fencing |
+| `simulation/*` | Riuso in F0 | `observed_at`, `time_precision`, errori palesi iniettabili, quote LAY simulate |
 | `signals/engine.py` | Riscrittura in F2 | Nuova macchina a stati e versioni |
-| `notify/*` | Riscrittura in F2 | Lease, UNCERTAIN |
-| `db/models.py` | Sostituito in F0 | Alembic e nuovo schema |
-| `dashboard/*` | Adattamento in F2 | Composizione, lineage, classi |
+| `notify/*` | Riscrittura: outbox in F0, consegna in F2 | Lease, UNCERTAIN, riconciliazione |
+| `db/models.py` | Sostituito in F0 | Alembic, `fact_registry`, trigger |
+| `dashboard/*` | Adattamento in F2 | Composizione, lineage, lordo/netto, dimensioni del bookmaker |
 
 ## 3. Criteri di accettazione F0
 
 | ID | Criterio | Verifica |
 |---|---|---|
-| AC-F0-01 | La suite completa passa su SQLite **e** PostgreSQL (versione da fissare, es. 16) | Job CI con matrice di database; report |
+| AC-F0-01 | La suite completa passa su SQLite **e** PostgreSQL (versione da fissare, OI-17) | Job CI con matrice di database; report |
 | AC-F0-02 | `alembic upgrade head` e `downgrade base` funzionano su entrambi; lo schema migrato coincide con i metadati | Test di migrazione + confronto schema |
-| AC-F0-03 | Ogni tabella fatto ha il blocco di provenienza completo con i vincoli NOT NULL di DATA_MODEL §1 | Test di introspezione dello schema |
-| AC-F0-04 | Datetime naive rifiutati; `available_at ≥ fetched_at` garantito; `observed_at` futuro → flag CLOCK_SKEW | Unit test |
-| AC-F0-05 | `as_of(T)` coincide con un'implementazione di riferimento a forza bruta su storie generate casualmente (incluse correzioni e parità di `available_at`) | Property test (hypothesis), ≥ 500 esempi |
-| AC-F0-06 | Con fatti futuri avvelenati (`available_at > T`) l'output di una decisione fittizia è identico a quello senza veleno | Test leakage |
-| AC-F0-07 | Da `decision` + `decision_input` si ricostruisce l'output di una decisione fittizia in modo bit-identico; tutti gli input hanno `available_at ≤ decision_at` | Test di ricostruzione |
-| AC-F0-08 | La composizione della natura è calcolata correttamente; le politiche P1–P4 sono applicate (mix REAL+SIMULATED rifiutato) | Unit test per ogni politica |
-| AC-F0-09 | MISSING, UNAVAILABLE, NOT_APPLICABLE ed ESTIMATED sono distinti e nessun valore mancante viene riempito | Unit test |
-| AC-F0-10 | Due cicli avviati in parallelo: uno solo esegue, l'altro è SKIPPED; un lease scaduto viene ripreso | Test di concorrenza su entrambi i database |
-| AC-F0-11 | Ingestione della stessa risposta due volte = un solo insieme di fatti; un errore a metà provider non lascia fatti parziali | Test di idempotenza e rollback |
-| AC-F0-12 | Macchina a stati della consegna: tutte e sole le transizioni di FLOWS §6; crash simulato dopo l'invio → UNCERTAIN; `retry_after` rispettato | Test con trasporto finto |
+| AC-F0-03 | Ogni tabella fatto ha il blocco di provenienza completo con i vincoli di DATA_MODEL §1 | Test di introspezione dello schema |
+| AC-F0-04 | Datetime naive rifiutati; `available_at ≥ fetched_at`; `observed_at` futuro → CLOCK_SKEW; dati a precisione DAY non utilizzabili prima di fine giorno + ritardo; formato testuale a larghezza fissa su SQLite | Unit test |
+| AC-F0-05 | `as_of(T)` coincide con un'implementazione di riferimento a forza bruta su storie generate casualmente (incluse correzioni e parità di `available_at`) | Property test, ≥ 500 esempi |
+| AC-F0-06 | Con fatti futuri avvelenati (`available_at > T`) l'output di una decisione di prova è identico a quello senza veleno | Test leakage |
+| AC-F0-07 | Ricostruzione: (a) R1 — una decisione di prova deterministica su Decimal è ricostruita con serializzazione canonica identica byte per byte; (b) R2 — una decisione di prova in virgola mobile con seed fisso è identica nello stesso ambiente CI (stesso `env_fingerprint`); con impronta diversa il confronto usa la tolleranza dichiarata e il risultato è etichettato | Test di ricostruzione |
+| AC-F0-08 | Composizione della natura corretta; politiche P1–P4 applicate (mix REAL+SIMULATED rifiutato) | Unit test per ogni politica |
+| AC-F0-09 | MISSING, UNAVAILABLE, NOT_APPLICABLE ed ESTIMATED distinti; nessun valore mancante riempito | Unit test |
+| AC-F0-10 | Lease: con N processi concorrenti uno solo acquisisce; heartbeat estende `lease_until`; heartbeat fallito interrompe il ciclo con rollback; rilascio corretto; scadenze calcolate con la sorgente di tempo del database | Test di concorrenza su entrambi i database |
+| AC-F0-11 | Ingestione della stessa risposta due volte = un solo insieme di fatti; errore a metà provider ⇒ nessun fatto parziale | Test di idempotenza e rollback |
+| AC-F0-12 | **Outbox minimo**: tabelle `outbox_event` e `delivery` migrate; un evento è scritto solo se la transazione della transizione fa commit (rollback ⇒ nessun evento); `event_id` UUID univoco; seconda scrittura della stessa (versione, tipo, canale) rifiutata; nessuna logica di invio presente in F0 | Test di integrazione su entrambi i database |
 | AC-F0-13 | Kit di test di contratto applicato ai provider simulati; un provider non approvato non si avvia | Test di contratto |
 | AC-F0-14 | Nessun segreto nel repository; nessuna dipendenza o endpoint di piazzamento; i motori non importano modelli ORM dei fatti | Test di sicurezza e architettura |
 | AC-F0-15 | Documentazione dei moduli F0 aggiornata; matrice di tracciabilità aggiornata con gli ID dei test reali | Revisione |
+| AC-F0-16 | **Integrità della lineage**: rifiutati dal database (entrambi) un `decision_input` verso fatto inesistente, un fatto con `fact_table` errato, un input con `available_at > decision_at`, UPDATE/DELETE su fatti, registro e `decision_input`; con `PRAGMA foreign_keys` disattivato su SQLite un test fallisce; il job di audit riporta zero anomalie su un dataset valido e le rileva su uno corrotto artificialmente | Test di integrità |
+| AC-F0-17 | **Crash e fencing**: (a) processo che smette il heartbeat ⇒ dopo il TTL un altro acquisisce con token + 1 e marca ABANDONED il ciclo precedente; (b) processo "zombie" con token vecchio che tenta di scrivere ⇒ verifica fallita, nessuna riga scritta; (c) crash simulato durante la fase decisionale ⇒ nessun risultato parziale; (d) un'acquisizione concorrente attende la fine di una transazione in corso con lease valida; (e) trigger rifiuta `decision` con token non corrente | Test di crash recovery su entrambi i database |
 
 ## 4. Criteri di accettazione F1
 
 | ID | Criterio | Verifica |
 |---|---|---|
-| AC-F1-01 | Calcolatore: ritorni lordi uguali su ogni esito (tolleranza decimale definita); somma puntate = T; `S < 1 ⇔` ROI teorico > 0; commissioni più alte ⇒ profitto non maggiore | Property test |
-| AC-F1-02 | Gambe LAY e commissioni (BACK, LAY, netto per mercato) coincidono con almeno 6 esempi calcolati a mano e documentati | Unit test |
+| AC-F1-01 | Motore semplificato: ritorni lordi uguali su ogni esito; `Σ s = T`; `S < 1 ⇔` profitto lordo > 0 (P1); invarianza all'ordine (P9); linearità in T prima dell'arrotondamento (P10) | Property test |
+| AC-F1-02 | Gli esempi A1–A5 di ARCHITECTURE Appendice A sono riprodotti esattamente in Decimal (valori a 6 decimali) | Unit test |
 | AC-F1-03 | Quote con ruleset non equivalenti non si combinano mai; ruleset o fee sconosciuti ⇒ mai VALIDATED | Unit + property test |
-| AC-F1-04 | Almeno 12 scenari di classificazione coprono le 4 classi e i passaggi THEORETICAL→VALIDATED, VALIDATED→SUSPICIOUS, *→EXPIRED | Test a scenari |
-| AC-F1-05 | Scenari: quota obsoleta, sospesa, gambe non allineate, CLOCK_SKEW, limiti ignoti (WARN), limite noto insufficiente, arrotondamento che annulla il profitto, provider giù | Test a scenari |
-| AC-F1-06 | Ogni `arb_leg` referenzia la versione esatta del fatto-quota; la storia di un'opportunità su più cicli è ricostruibile | Test di integrazione |
-| AC-F1-07 | Anti-leakage: quote future avvelenate non cambiano nessuna valutazione; nessun `decision_input` con `available_at > decision_at` | Test leakage |
+| AC-F1-04 | Tabella di classificazione: almeno 14 scenari coprono tutte le 6 righe di ARCHITECTURE §3.3.5 e ogni `class_reason`, incluso "lordo positivo, netto ≤ 0 ⇒ THEORETICAL/NET_NOT_POSITIVE"; property test P11: per ogni input con `net_positive = falso` la classe non è VALIDATED né SUSPICIOUS; il vincolo CHECK di `arb_evaluation` rifiuta una riga incoerente | Test a scenari + property + DB |
+| AC-F1-05 | Scenari limite: quota obsoleta, sospesa, gambe non allineate, CLOCK_SKEW, limiti ignoti (WARN), limite noto insufficiente, provider giù | Test a scenari |
+| AC-F1-06 | Ogni `arb_leg` referenzia il `fact_uid` della versione esatta; `arb_scenario_result` contiene un profitto per ogni scenario e il minimo su MAIN coincide con `net_min_profit`; la storia di un'opportunità su più cicli è ricostruibile (R1) | Test di integrazione |
+| AC-F1-07 | Anti-leakage: quote future avvelenate non cambiano nessuna valutazione | Test leakage |
 | AC-F1-08 | `opportunity_key` e `inputs_hash` deterministici tra esecuzioni e processi | Unit test |
-| AC-F1-09 | Nessun testo prodotto contiene "garantito", "sicuro", "certo" (e varianti); ogni opportunità espone "teorico" e i rischi residui | Test di linguaggio |
-| AC-F1-10 | Un ciclo con il simulatore di riferimento (≈ 30 eventi, ≈ 20.000 quote) completa la fase decisionale entro un tempo obiettivo da fissare in F0 (proposta: 10 s su SQLite in CI) | Test di prestazioni (misura riportata, non stimata) |
+| AC-F1-09 | Nessun testo contiene "garantito", "sicuro", "certo" (e varianti); ogni opportunità espone "teorico" e i rischi residui; nessun testo presenta la licenza come garanzia di accesso o accettazione | Test di linguaggio |
+| AC-F1-10 | Un ciclo con il simulatore di riferimento (≈ 30 eventi, ≈ 20.000 quote) completa la fase decisionale entro l'obiettivo fissato in F0 (OI-18) | Test di prestazioni con misura riportata |
 | AC-F1-11 | Errori palesi iniettati dal simulatore sono classificati SUSPICIOUS e non generano segnali ACTIVE | Test a scenari |
 | AC-F1-12 | Tutti gli output di F1 sono SIMULATED e lo dichiarano; nessun dato REAL presente | Test |
 | AC-F1-13 | Solo 1X2 abilitato; quote di mercati disabilitati vengono salvate ma non valutate | Test |
+| AC-F1-14 | Motore generale: coincide con il semplificato dove entrambi si applicano (P2); LAY isolata ≡ BACK complementare (P3); monotonia rispetto a commissioni e quote (P4); netto ≤ lordo (P6); liability e capitale impegnato corretti (P8); il motore semplificato rifiuta input fuori dalle sue condizioni | Property test |
+| AC-F1-15 | Copertura: il generatore di scenari produce una partizione di `Ω_main` (P5); esito non definito per una gamba in uno scenario ⇒ `COVERAGE = UNKNOWN` e mai VALIDATED; scenario irregolare con profitto < 0 ⇒ controllo FAIL | Property + scenario |
+| AC-F1-16 | Arrotondamenti: profitto salvato = profitto ricalcolato sulle puntate arrotondate; combinazione scelta = migliore tra i candidati (P7); esempio A5 (−0,10 al più vicino, +0,50 con la ricerca); passo ignoto ⇒ WARN | Unit + property |
+| AC-F1-17 | Bookmaker: gamba su REFERENCE o DISABLED mai in una VALIDATED; ruolo PLAYABLE rifiutato senza licenza VERIFIED_ACTIVE; disponibilità UNKNOWN ⇒ rischio residuo esposto; LIMITED ⇒ WARN; UNAVAILABLE ⇒ escluso | Test a scenari |
 
-## 5. Regole di avanzamento
+## 5. Criteri di accettazione F2 (consegna; spostati da F0 nella v0.2.1)
 
+Solo i criteri relativi a consegna e segnali; gli altri criteri di F2 saranno dettagliati prima dell'avvio di F2.
+
+| ID | Criterio | Verifica |
+|---|---|---|
+| AC-F2-01 | Macchina a stati della consegna: tutte e sole le transizioni di FLOWS §7 | Unit test con trasporto finto |
+| AC-F2-02 | Retry: backoff esponenziale, rispetto di `retry_after`, numero massimo di tentativi, poi FAILED | Unit test con orologio manuale |
+| AC-F2-03 | UNCERTAIN: crash simulato dopo l'invio o lease scaduto in SENDING ⇒ UNCERTAIN (mai PENDING); con la politica di default (se approvata, ADR-027) nessun reinvio automatico; le tre azioni di riconciliazione sono registrate con autore e istante | Test di integrazione con crash simulati |
+| AC-F2-04 | `event_id`, `telegram_message_id` e ogni tentativo sono salvati; il testo contiene il riferimento all'`event_id` | Test |
+| AC-F2-05 | Lease di consegna: due notifier concorrenti non inviano lo stesso `delivery` contemporaneamente | Test di concorrenza |
+| AC-F2-06 | Transizioni del segnale: tutte le coppie (da, a) non ammesse sono rifiutate (codice e tabella `allowed_signal_transition`); CAS rifiuta aggiornamenti concorrenti | Unit + integrazione |
+| AC-F2-07 | Ogni `signal_version` è ricostruibile (R1) e la dashboard mostra composizione, lordo/netto e le tre dimensioni del bookmaker | Integrazione + AppTest |
+
+## 6. Regole di avanzamento
+
+- F0 non inizia senza approvazione esplicita dell'architettura.
 - Una fase non inizia se la precedente da cui dipende non ha tutti i criteri verificati.
 - Ogni criterio è collegato a test con ID nella matrice ([TRACEABILITY.md](TRACEABILITY.md)).
 - Un criterio non verificato resta "non verificato": nessuna dichiarazione di superamento senza report.

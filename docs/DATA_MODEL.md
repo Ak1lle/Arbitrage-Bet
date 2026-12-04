@@ -1,51 +1,60 @@
-# Schema dati — v0.2
+# Schema dati — v0.2.1
 
 Data: 2026-12-04. Schema **di progetto**: nessuna migrazione è ancora scritta. Tipi indicati in forma
 logica; la traduzione per SQLite/PostgreSQL è al §10.
 
 ## 1. Convenzioni
 
-- Tutti i tempi in UTC, timezone-aware; i valori naive sono rifiutati.
-- Tabelle **fatto** (`*_fact`): append-only (ADR-008). Tabelle **cache** (`*_current`): derivate, ricostruibili.
+- Tutti i tempi in UTC, timezone-aware; i valori naive sono rifiutati. Su SQLite sono salvati come
+  testo ISO-8601 UTC a **larghezza fissa** (`YYYY-MM-DDTHH:MM:SS.ffffffZ`), così che il confronto
+  testuale coincida con quello temporale (necessario per i vincoli `CHECK` del §5).
+- Tabelle **fatto** (`*_fact`): append-only (ADR-008), protette da trigger contro UPDATE e DELETE.
+  Tabelle **cache** (`*_current`): derivate, ricostruibili.
+- Ogni fatto è registrato in `fact_registry` (§5) e usa `fact_uid` come chiave primaria.
 - Ogni fatto porta il **blocco di provenienza** standard:
 
 | Colonna | Tipo | Vincoli | Note |
 |---|---|---|---|
-| `id` | bigint | PK | |
+| `fact_uid` | bigint | PK; FK `(fact_uid, fact_table) → fact_registry` | |
+| `fact_table` | text | NOT NULL, `CHECK (fact_table = '<nome tabella>')` | impedisce registrazioni incrociate |
 | `data_nature` | enum REAL/SIMULATED/ESTIMATED | NOT NULL | ADR-009 |
-| `source_id` | FK `source` | NOT NULL per REAL | |
-| `ingestion_run_id` | FK `ingestion_run` | NOT NULL per REAL e SIMULATED | |
+| `source_id` | FK `source` | NOT NULL se REAL | |
+| `ingestion_run_id` | FK `ingestion_run` | NOT NULL se REAL o SIMULATED | |
 | `simulation_run_id` | FK `simulation_run` | NOT NULL se SIMULATED | |
 | `estimation_decision_id` | FK `decision` | NOT NULL se ESTIMATED | lineage della stima |
 | `observed_at` | timestamptz | NULL ammesso | NULL ⇒ `observed_at_status = MISSING` |
 | `observed_at_status` | enum value_status | NOT NULL | |
 | `time_precision` | enum EXACT/MINUTE/HOUR/DAY/UNKNOWN | NOT NULL | ADR-020 |
 | `fetched_at` | timestamptz | NOT NULL | |
-| `available_at` | timestamptz | NOT NULL, ≥ `fetched_at` | commit dell'ingestione |
+| `available_at` | timestamptz | NOT NULL, `≥ fetched_at`, uguale a `fact_registry.available_at` (FK composta) | commit dell'ingestione |
 | `availability_basis` | enum RECORDED/ASSUMED | NOT NULL | ASSUMED per storico importato |
 | `quality_flags` | json | NOT NULL default `[]` | es. CLOCK_SKEW |
 
 - I campi di contenuto che possono mancare hanno una colonna gemella `<campo>_status` (value_status).
+- Valori monetari e quote: Decimal (§10).
 
 ## 2. Riferimento e configurazione versionata
 
 | Tabella | Colonne principali | Note |
 |---|---|---|
-| `competition` | id, code, name, country, kind (LEAGUE/CUP), active | registro ADR-002 |
+| `competition` | id, code, name, country, kind (LEAGUE/CUP), active | ADR-002 |
 | `team` | id, canonical_name, country | nessuna creazione implicita |
 | `team_alias` | team_id, alias_normalized, source_id, method (EXACT/MANUAL/FUZZY), confidence, valid_from, valid_to | |
-| `bookmaker` | id, code, name, kind (BOOKMAKER/EXCHANGE), role (PLAYABLE/REFERENCE), adm_license_id, adm_verified_at, active | ADR-013 |
-| `source` | id, code, kind, approval_status (PROPOSED/APPROVED/REVOKED), approved_at, approved_by, terms_url | ADR-006 |
+| `bookmaker` | id, code, name, kind (BOOKMAKER/EXCHANGE), stake_step, stake_step_status (KNOWN/UNKNOWN), min_stake, min_stake_status | identità e parametri tecnici |
+| `bookmaker_license` | id, bookmaker_id, regulator (ADM), license_number, status (VERIFIED_ACTIVE/VERIFIED_INACTIVE/NOT_LICENSED/UNVERIFIED), verified_at, verified_by, source_doc, valid_from, valid_to | ADR-013, dimensione 1 |
+| `bookmaker_role` | id, bookmaker_id, role (PLAYABLE/REFERENCE/DISABLED), valid_from, valid_to, set_by, config_version_id | dimensione 2; PLAYABLE solo con licenza VERIFIED_ACTIVE valida nello stesso periodo (verificato all'inserimento e in audit) |
+| `bookmaker_operational_note` | id, bookmaker_id, availability (UNKNOWN/NO_KNOWN_LIMITATION/LIMITED/UNAVAILABLE), scope (es. mercati, importi), note, source (USER_DECLARED), declared_at, valid_from, valid_to | dimensione 3; default UNKNOWN in assenza di righe; nessun dato di conto |
+| `source` | id, code, kind, approval_status (PROPOSED/APPROVED/REVOKED), approved_at, approved_by, terms_url | ADR-006; nessuna fonte reale APPROVED oggi |
 | `market_def` | code, type, period, has_line, enabled, enabled_at, enable_criteria_ref | ADR-004 |
-| `settlement_ruleset` | id, bookmaker_id, market_type, version, rules (json: periodo, supplementari, rinvio, abbandono, push), valid_from, valid_to, source_doc, verification_status (VERIFIED/UNVERIFIED) | ADR-011 |
-| `fee_schedule` | id, bookmaker_id, operation (BACK/LAY), basis (NET_MARKET_WINNINGS/GROSS_WINNINGS/STAKE/NONE), rate (decimal), min_fee, valid_from, valid_to, source_doc, verification_status | ADR-012 |
-| `config_version` | id, hash, content (json), created_at | soglie e parametri usati dalle decisioni |
+| `settlement_ruleset` | id, bookmaker_id, market_type, version, rules (json: periodo, supplementari, rinvio, abbandono, push), irregular_scenarios (json), valid_from, valid_to, source_doc, verification_status | ADR-011 |
+| `fee_schedule` | id, bookmaker_id, operation (BACK/LAY), basis (WINNINGS_PER_BET/NET_MARKET_WINNINGS/STAKE/NONE), rate, min_fee, valid_from, valid_to, source_doc, verification_status | ADR-012 |
+| `config_version` | id, hash, content (json canonico), created_at | soglie e parametri usati dalle decisioni |
 
 ## 3. Ingestione
 
 | Tabella | Colonne principali | Note |
 |---|---|---|
-| `ingestion_run` | id, source_id, cycle_id, request_fingerprint, response_hash, started_at, fetched_at, committed_at, provider_status (OK/DEGRADED/DOWN/RATE_LIMITED/ERROR), error, records_in, records_stored, records_quarantined | UNIQUE(source_id, request_fingerprint, response_hash) ⇒ idempotenza |
+| `ingestion_run` | id, source_id, cycle_id, fencing_token, request_fingerprint, response_hash, started_at, fetched_at, committed_at, provider_status (OK/DEGRADED/DOWN/RATE_LIMITED/ERROR), error, records_in, records_stored, records_quarantined | UNIQUE(source_id, request_fingerprint, response_hash) ⇒ idempotenza |
 | `simulation_run` | id, seed, base_time, generator_version | |
 | `quarantine_item` | id, ingestion_run_id, reason_code, raw (json), created_at, resolved_at, resolution | |
 
@@ -59,37 +68,52 @@ logica; la traduzione per SQLite/PostgreSQL è al §10.
 | `odds_quote_fact` | + provenienza; event_id, bookmaker_id, market_def, period, line (decimal, lato casa), selection, side (BACK/LAY), odds (decimal), availability (OPEN/SUSPENDED/CLOSED), max_stake (+`limit_status` KNOWN/UNKNOWN), available_liquidity (+status), settlement_ruleset_id (+status) | (event_id, bookmaker_id, market, line, selection, side) |
 | `odds_quote_current` | cache: ultima versione per chiave logica | ricostruibile |
 | `result_fact` | + provenienza; event_id, period, score_home, score_away, status (OFFICIAL/PROVISIONAL/CORRECTED) | (event_id, period) |
-| `closing_line_fact` | event_id, bookmaker_id, market, line, selection, odds, quote_fact_id, closing_rule (es. ultima versione con `observed_at ≤ kickoff`), kickoff_at | derivata, `data_nature` uguale alla quota |
+| `closing_line_fact` | + provenienza (ESTIMATED o natura della quota); event_id, bookmaker_id, market, line, selection, odds, quote_fact_uid (FK fact_registry), closing_rule, kickoff_at | (event_id, bookmaker_id, market, line, selection) |
 
-## 5. Lineage
+## 5. Lineage e integrità referenziale (ADR-025)
 
-| Tabella | Colonne | Note |
+| Tabella | Colonne | Vincoli |
 |---|---|---|
-| `cycle` | id, started_at, finished_at, status (RUNNING/COMPLETED/FAILED/SKIPPED), lock_owner | |
-| `decision` | id, cycle_id, kind (ARB_EVALUATION/SIGNAL_TRANSITION/PREDICTION/VALUE_EVALUATION/ESTIMATE/EVALUATION), decision_at, code_version, config_version_id, inputs_hash, nature_composition (json), created_at | ADR-007 |
-| `decision_input` | decision_id, fact_table, fact_id, role (es. LEG_0, CONSENSUS, EVENT_STATE, TRAINING_SET), available_at, data_nature | vincolo verificato: `available_at ≤ decision.decision_at` |
+| `fact_registry` | fact_uid (PK), fact_table, available_at, data_nature, created_at | UNIQUE(fact_uid, fact_table); UNIQUE(fact_uid, available_at); trigger: nessun UPDATE/DELETE |
+| `cycle` | id, started_at, finished_at, status (RUNNING/COMPLETED/FAILED/SKIPPED/ABANDONED), owner_id, fencing_token | |
+| `decision` | id, cycle_id, fencing_token, kind (ARB_EVALUATION/SIGNAL_TRANSITION/PREDICTION/VALUE_EVALUATION/ESTIMATE/EVALUATION), decision_at, code_version, config_version_id, env_fingerprint, reproducibility (R1/R2), seed, inputs_hash, nature_composition (json), created_at | UNIQUE(id, decision_at); trigger: `fencing_token` = token corrente della lease (per decisioni di ciclo) |
+| `decision_input` | decision_id, decision_at, fact_uid, available_at, role (LEG_0…, CONSENSUS, EVENT_STATE, TRAINING_SET, …), data_nature | PK(decision_id, fact_uid, role); FK(decision_id, decision_at) → decision(id, decision_at); FK(fact_uid, available_at) → fact_registry(fact_uid, available_at); **CHECK (available_at <= decision_at)**; trigger: nessun UPDATE/DELETE |
+| `integrity_audit_run` | id, started_at, finished_at, orphans_concrete, orphans_registry, hash_mismatches, future_inputs, role_license_violations, status | risultato del job di audit |
 
-`inputs_hash` = SHA-256 dell'elenco ordinato (fact_table, fact_id). Ricostruzione: rileggere i fatti
-referenziati e rieseguire la funzione pura con la `config_version` registrata.
+Effetti:
+- un `decision_input` verso un fatto inesistente fallisce per chiave esterna (SQLite richiede
+  `PRAGMA foreign_keys = ON` a ogni connessione: verificato da test);
+- un fatto non può essere registrato con la tabella sbagliata (FK composta + CHECK);
+- un input con `available_at > decision_at` è rifiutato dal database, non solo dal codice;
+- `inputs_hash` = SHA-256 della lista ordinata dei `fact_uid` con ruolo; l'audit lo ricalcola.
+
+`env_fingerprint` = hash canonico di: versione di Python, hash del lockfile delle dipendenze, sistema
+e architettura CPU, libreria BLAS, numero di thread, versione del codice.
+
+**Ricostruzione.** R1: rileggere i fatti referenziati e rieseguire la funzione pura con la
+`config_version` registrata ⇒ serializzazione canonica identica. R2: identica solo con lo stesso
+`env_fingerprint`, altrimenti confronto con tolleranza dichiarata (ARCHITECTURE §2.4).
 
 ## 6. Arbitraggio
 
 | Tabella | Colonne principali | Note |
 |---|---|---|
-| `arb_opportunity` | id, event_id, cover_type, market_family, line, opportunity_key (hash di evento, copertura, bookmaker e selezioni), first_seen_at, last_seen_at, current_class, expired_at, expiry_reason | un'istanza per apparizione continua |
-| `arb_evaluation` | id, opportunity_id, decision_id, decision_at, class (THEORETICAL/VALIDATED/SUSPICIOUS/EXPIRED), S (decimal), margin, roi_theoretical, net_profit_min, total_stake_units, checks (json: nome → PASS/WARN/FAIL/UNKNOWN + dettaglio), flags (json), residual_risks (json), max_leg_time_gap_s, nature_composition | immutabile; una per ciclo in cui l'opportunità è valutata |
-| `arb_leg` | evaluation_id, leg_index, quote_fact_id (versione esatta), bookmaker_id, selection, side, odds, effective_odds, stake_units, liability_units, fee_schedule_id, settlement_ruleset_id | storico per gamba |
+| `arb_opportunity` | id, event_id, market_family, line, opportunity_key (hash di evento, copertura, bookmaker, selezioni e lati), first_seen_at, last_seen_at, current_class, expired_at, expiry_reason | un'istanza per apparizione continua |
+| `arb_evaluation` | id, opportunity_id, decision_id, decision_at, **engine** (SIMPLIFIED_ALL_BACK/GENERAL_PAYOFF), **s_gross** (decimal, NULL se motore generale), **gross_min_profit**, **gross_positive** (bool), **net_min_profit**, **net_positive** (bool), net_roi, capital_units (K), total_stake_target (T), class (THEORETICAL/VALIDATED/SUSPICIOUS/EXPIRED), **class_reason**, checks (json: nome → PASS/WARN/FAIL/UNKNOWN + dettaglio), flags (json), residual_risks (json), coverage_status (COMPLETE/UNKNOWN/INCOMPLETE), rounding (json: candidati valutati, combinazione scelta), max_leg_time_gap_s, nature_composition | immutabile; `CHECK (class NOT IN ('VALIDATED','SUSPICIOUS') OR (gross_positive AND net_positive))` |
+| `arb_leg` | evaluation_id, leg_index, quote_fact_uid (FK fact_registry), bookmaker_id, selection, side (BACK/LAY), odds, effective_odds (NULL nel motore generale), stake_units, liability_units (0 per BACK), fee_schedule_id, settlement_ruleset_id, bookmaker_role_id, bookmaker_operational_note_id | storico per gamba |
+| `arb_scenario_result` | evaluation_id, scenario_code, scenario_set (MAIN/IRREGULAR), payoff_by_leg (json), fees (decimal), profit (decimal) | profitto netto per scenario; il minimo su MAIN = net_min_profit |
 
 ## 7. Segnali e valutazione
 
 | Tabella | Colonne principali | Note |
 |---|---|---|
-| `signal` | id, kind (ARBITRAGE/VALUE), opportunity_id \| prediction_ref, status, version (int, per CAS), created_at, closed_at | |
-| `signal_version` | id, signal_id, version, status, decision_id, payload (json completo: gambe, quote, versioni dei fatti, puntate, condizioni, scadenza, rischi, composizione), valid_until, created_at | immutabile |
-| `signal_transition` | id, signal_id, from_status, to_status, reason_code, reason_detail, decision_id, at | solo transizioni della tabella in ARCHITECTURE §3.6 |
-| `leg_outcome` | id, signal_version_id, leg_index, result_fact_id, ruleset_id, outcome (WIN/LOSS/PUSH/HALF_WIN/HALF_LOSS/VOID), return_units, computed_at | |
-| `signal_evaluation` | id, signal_id, evaluated_version_id, kind, theoretical_profit_units, expected_vs_realized (json), persistence (json: lifespan_s, survived_30/60/120, confirmations, margin_path), clv_fair, clv_price, clv_status (DEFINED/UNDEFINED_NO_CLOSE/UNDEFINED_SUSPENDED), devig_method, closing_line_fact_id, latency_s, computed_at | metriche separate |
-| `value_price_track` | signal_id, quote_fact_id, role (INITIAL/SUBSEQUENT/CLOSING), odds, observed_at | quote iniziali, successive e di chiusura |
+| `signal` | id, kind (ARBITRAGE/VALUE), opportunity_id \| prediction_id, status, version (int, per CAS), created_at, closed_at | |
+| `signal_version` | id, signal_id, version, status, decision_id, payload (json canonico: gambe, `fact_uid`, lati, puntate, liability, condizioni, scadenza, rischi, composizione), valid_until, created_at | immutabile |
+| `signal_transition` | id, signal_id, from_status, to_status, reason_code, reason_detail, decision_id, at | solo transizioni di ARCHITECTURE §3.6 (vincolo su tabella di coppie ammesse) |
+| `allowed_signal_transition` | from_status, to_status | tabella di riferimento; FK da `signal_transition` |
+| `leg_outcome` | id, signal_version_id, leg_index, side, result_fact_uid, ruleset_id, selection_outcome (WIN/LOSS/PUSH/HALF_WIN/HALF_LOSS/VOID), payoff_units (con segno BACK/LAY), computed_at | esito della **selezione** |
+| `signal_evaluation` | id, signal_id, evaluated_version_id, kind, realized_scenario, opportunity_profit_units (con commissioni), expected_profit_units, expected_vs_realized (json), persistence (json: lifespan_s, survived_30/60/120, confirmations, margin_path lordo e netto), clv_fair, clv_price, clv_status (DEFINED/UNDEFINED_NO_CLOSE/UNDEFINED_SUSPENDED), devig_method, closing_line_fact_uid, latency_s, computed_at | esito dell'**opportunità**; metriche separate |
+| `value_price_track` | signal_id, quote_fact_uid, role (INITIAL/SUBSEQUENT/CLOSING), odds, observed_at | quote iniziali, successive e di chiusura |
 
 **CLV (Value Engine).** Per un segnale value a quota `o_s`:
 - `p_close_fair` = probabilità equa della selezione dalla chiusura di riferimento, margine rimosso con
@@ -102,43 +126,56 @@ referenziati e rieseguire la funzione pura con la `config_version` registrata.
 
 | Tabella | Colonne principali |
 |---|---|
-| `model_version` | id, family (POISSON/DIXON_COLES/ELO), params_hash, hyperparams, trained_at, train_decision_id |
-| `prediction` | id, event_id, model_version_id, decision_id, decision_at, status (OK/INSUFFICIENT_SAMPLE), lambda_home, lambda_away, rho, tail_mass, grid_max_goals, renormalized (bool), xg_nature_used |
-| `prediction_market` | prediction_id, market, line, selection, p, p_low, p_high |
+| `model_version` | id, family (POISSON/DIXON_COLES/ELO), params_hash, hyperparams, trained_at, train_decision_id, tail_decomposition (PRODUCT_OUTSIDE_LOW_BLOCK/CUSTOM) |
+| `prediction` | id, event_id, model_version_id, decision_id, decision_at, status (OK/INSUFFICIENT_SAMPLE), lambda_home, lambda_away, rho, grid_max_goals (G), tail_mass, mass_tail_home (m_H), mass_tail_away (m_A), unresolved_mass (m_HA), xg_nature_used |
+| `prediction_market` | prediction_id, market, line, selection, p, p_upper (= p + quota di `unresolved_mass` attribuibile, per 1X2), p_low, p_high (incertezza parametrica) |
 | `xg_fact` | + provenienza; event_id, team_id, xg, xg_nature (REAL/ESTIMATED) |
+
+Vincoli verificati da test: `grid_max_goals ≥` linea massima − 0,5; `unresolved_mass ≤ ε_u`;
+nessuna colonna `renormalized` (la rinormalizzazione non esiste).
 
 ## 9. Outbox, notifiche e concorrenza
 
-| Tabella | Colonne principali | Note |
-|---|---|---|
-| `outbox_event` | event_id (UUID, UNIQUE), signal_id, signal_version_id, event_type, channel (LIVE/DEMO), payload, created_at | scritto nella transazione della transizione |
-| `delivery` | id, event_id, target_hash, status (PENDING/SENDING/SENT/RETRY_WAIT/FAILED/UNCERTAIN), attempts, lease_owner, lease_until, next_attempt_at, telegram_message_id, last_error, retry_after_s, sent_at | UNIQUE(event_id, target_hash) |
-| `delivery_attempt` | delivery_id, attempt_no, started_at, finished_at, outcome (OK/HTTP_ERROR/TIMEOUT/CRASH_RECOVERED), http_status | |
-| `cycle_lock` | name (PK), owner, acquired_at, lease_until | solo SQLite; su PostgreSQL advisory lock |
+| Tabella | Colonne principali | Fase | Note |
+|---|---|---|---|
+| `outbox_event` | event_id (UUID, PK), signal_id, signal_version_id, event_type, channel (LIVE/DEMO), payload (json canonico), created_at, decision_id | **F0** | UNIQUE(signal_version_id, event_type, channel); scritto nella transazione della transizione |
+| `delivery` | id, event_id, target_hash, status (PENDING/SENDING/SENT/RETRY_WAIT/FAILED/UNCERTAIN), attempts, lease_owner, lease_until, next_attempt_at, telegram_message_id, last_error, retry_after_s, sent_at, reconciliation_action (CONFIRMED_DELIVERED/RESEND/ABANDON), reconciled_by, reconciled_at | **F2** (in F0 solo la tabella vuota e l'enum) | UNIQUE(event_id, target_hash) |
+| `delivery_attempt` | delivery_id, attempt_no, started_at, finished_at, outcome (OK/HTTP_ERROR/TIMEOUT/CRASH_RECOVERED/LEASE_EXPIRED), http_status | F2 | |
+| `cycle_lease` | name (PK), owner_id, fencing_token (bigint, solo crescente), acquired_at, heartbeat_at, lease_until | **F0** | stesso meccanismo su SQLite e PostgreSQL (ADR-018) |
 
-**Dati storici senza orario.** Righe importate con sola data: `time_precision = DAY`,
-`observed_at` = inizio del giorno UTC solo come convenzione di ordinamento, `availability_basis = ASSUMED`,
-`available_at` = fine del giorno + ritardo configurato. Sono escluse dalle decisioni live e dai
-backtest a granularità intragiornaliera; usabili per addestramento a granularità giornaliera e per valutazioni.
+**Lease (ADR-018).**
+- Acquisizione: `UPDATE cycle_lease SET owner_id=:me, fencing_token=fencing_token+1, acquired_at=now, heartbeat_at=now, lease_until=now+TTL WHERE name=:n AND (owner_id IS NULL OR lease_until < now)`; 1 riga ⇒ acquisita, poi lettura del token.
+- Heartbeat: `UPDATE … SET heartbeat_at=now, lease_until=now+TTL WHERE name=:n AND owner_id=:me AND fencing_token=:tok`; 0 righe ⇒ lease persa ⇒ interruzione e rollback.
+- Fencing in ogni transazione di scrittura: blocco della riga (`FOR UPDATE` / `BEGIN IMMEDIATE`) e verifica `owner_id=:me AND fencing_token=:tok AND lease_until > now`.
+- `now` = orologio del database; nei test una sorgente di tempo iniettabile.
+- Rilascio: `UPDATE … SET owner_id=NULL, lease_until=now WHERE owner_id=:me AND fencing_token=:tok`.
+
+**Dati storici senza orario.** Righe importate con sola data: `time_precision = DAY`, `observed_at` =
+inizio del giorno UTC solo come convenzione di ordinamento, `availability_basis = ASSUMED`,
+`available_at` = fine del giorno + ritardo configurato. Escluse dalle decisioni live e dai backtest a
+granularità intragiornaliera; usabili per addestramento a granularità giornaliera e per valutazioni.
 
 ## 10. SQLite vs PostgreSQL
 
 | Aspetto | SQLite (sviluppo) | PostgreSQL (CI, produzione) | Mitigazione |
 |---|---|---|---|
-| Scrittori concorrenti | Uno alla volta (lock del file), WAL | MVCC, molti scrittori | Lock di ciclo; test di concorrenza su PostgreSQL |
-| Lock di ciclo | Riga `cycle_lock` con lease | `pg_try_advisory_lock` | Interfaccia comune, test su entrambi |
-| Timestamp con fuso | Non nativo (testo) | `timestamptz` | Tipo personalizzato che rifiuta valori naive e normalizza in UTC |
-| Decimali | Nessun NUMERIC esatto | `NUMERIC(p,s)` | Tipo personalizzato su stringa; test di round-trip |
-| JSON | Testo con funzioni JSON1 | `JSONB` indicizzabile | Nessuna query sul contenuto JSON nei percorsi decisionali |
-| Isolamento | Serializable di fatto | Read committed di default | Fase decisionale in transazione `REPEATABLE READ` su PostgreSQL |
+| Scrittori concorrenti | Uno alla volta (lock del file), WAL | MVCC, molti scrittori | Lease di ciclo; test di concorrenza su entrambi |
+| Lease e fencing | `BEGIN IMMEDIATE` serializza i writer | `SELECT … FOR UPDATE` sulla riga della lease | Interfaccia comune, test su entrambi |
+| Timestamp con fuso | Non nativo (testo) | `timestamptz` | Tipo personalizzato: rifiuta naive, UTC, testo a larghezza fissa |
+| Decimali | Nessun NUMERIC esatto | `NUMERIC(p,s)` | Tipo personalizzato su stringa normalizzata; test di round-trip |
+| JSON | Testo con funzioni JSON1 | `JSONB` | Nessuna query sul contenuto JSON nei percorsi decisionali |
+| Isolamento | Serializable di fatto | Read committed di default | Fase decisionale in `REPEATABLE READ` su PostgreSQL |
 | Funzioni finestra | Supportate (≥ 3.25) | Supportate | Verifica versione all'avvio |
-| `SELECT … FOR UPDATE SKIP LOCKED` | Non supportato | Supportato | Lease con UPDATE condizionale, valido su entrambi |
-| Vincoli / FK | Da abilitare (`PRAGMA foreign_keys`) | Sempre attivi | Abilitato alla connessione; test di introspezione |
+| `SKIP LOCKED` | Non supportato | Supportato | Lease con UPDATE condizionale, valido su entrambi |
+| Chiavi esterne | Da abilitare (`PRAGMA foreign_keys`) | Sempre attive | Abilitate alla connessione; test che fallisce se disattivate |
+| Trigger | Supportati (`RAISE(ABORT)`) | Supportati (PL/pgSQL) | Stessa semantica; test su entrambi |
+| CHECK tra colonne temporali | Confronto testuale | Confronto nativo | Formato a larghezza fissa obbligatorio |
 | Migrazioni DDL | ALTER limitato (batch mode) | Completo | Alembic con batch mode; test upgrade/downgrade su entrambi |
 
 ## 11. Indici principali
 
-- `odds_quote_fact (event_id, bookmaker_id, market_def, line, selection, side, available_at DESC, id DESC)`
-- `event_state_fact (event_id, available_at DESC, id DESC)`
-- `decision_input (decision_id)`, `decision_input (fact_table, fact_id)`
-- `delivery (status, next_attempt_at)`, `outbox_event (event_id)` UNIQUE
+- `odds_quote_fact (event_id, bookmaker_id, market_def, line, selection, side, available_at DESC, fact_uid DESC)`
+- `event_state_fact (event_id, available_at DESC, fact_uid DESC)`
+- `decision_input (decision_id)`, `decision_input (fact_uid)`
+- `fact_registry (fact_table, fact_uid)`
+- `delivery (status, next_attempt_at)`
