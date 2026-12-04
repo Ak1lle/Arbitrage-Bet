@@ -1,6 +1,6 @@
 # Registro delle decisioni architetturali (ADR)
 
-Versione 0.2.1 · 2026-12-04. Formato: contesto → decisione → conseguenze. Stato: **Proposta** finché
+Versione 0.2.2 (revisione del piano F1) · 2026-12-04. Formato: contesto → decisione → conseguenze. Stato: **Proposta** finché
 l'architettura non è approvata; poi **Accettata**. Un ADR *accettato* non si modifica: si sostituisce
 con uno nuovo (`Sostituisce` / `Sostituito da`). Gli ADR ancora in stato Proposta possono essere
 rivisti: la colonna "Rev." indica l'ultima revisione.
@@ -20,9 +20,9 @@ non sostituiscono l'approvazione complessiva dell'architettura.
 | 008 | Fatti append-only, cache ricostruibili | Proposta | 0.2 |
 | 009 | Natura del dato come composizione; `value_status` separato | Proposta | 0.2 |
 | 010 | Lordo/netto e quattro classi di opportunità, distinte dal ciclo di vita del segnale | Proposta | 0.2.1 |
-| 011 | Equivalenza di mercato = MarketSpec + ruleset | Proposta | 0.2 |
+| 011 | Equivalenza stretta dei ruleset (MarketSpec + ruleset identico) | Accettata (decisione dell'utente, revisione F1) | 0.2.2 |
 | 012 | Fee schedule per bookmaker, operazione e base di calcolo | Proposta | 0.2.1 |
-| 013 | Bookmaker: licenza, ruolo e disponibilità separati | Proposta | 0.2.1 |
+| 013 | Bookmaker: licenza, ruolo e disponibilità separati; regime SIMULATION distinto | Accettata (decisione dell'utente, revisione F1) | 0.2.2 |
 | 014 | Valutazione separata dal ciclo di vita; esiti per gamba | Proposta | 0.2 |
 | 015 | CLV per il value, persistenza per l'arbitraggio | Proposta | 0.2 |
 | 016 | Outbox at-least-once con stato UNCERTAIN; confine F0/F2 | Proposta | 0.2.1 |
@@ -31,12 +31,17 @@ non sostituiscono l'approvazione complessiva dell'architettura.
 | 019 | Matrice dei punteggi unica; coda decomposta senza perdite né rinormalizzazione | Proposta | 0.2.1 |
 | 020 | Dati a precisione temporale ridotta | Proposta | 0.2 |
 | 021 | Il prototipo v0.1 è uno spike | Proposta | 0.2.1 |
-| 022 | Limiti di puntata ignoti | Proposta | 0.2 |
-| 023 | Decimal per quote e importi | Proposta | 0.2.1 |
-| 024 | Motore semplificato all-BACK e motore generale a matrice di payoff | Proposta | 0.2.1 |
+| 022 | Limiti di puntata ignoti; vincoli di capacità rappresentati separatamente | Accettata (decisione dell'utente, revisione F1) | 0.2.2 |
+| 023 | Decimal per quote e importi; nessun float nei calcoli decisionali | Accettata (decisione dell'utente, revisione F1) | 0.2.2 |
+| 024 | Motore semplificato all-BACK e motore generale a matrice di payoff | Accettata (decisione dell'utente, revisione F1) | 0.2.2 |
 | 025 | Integrità della lineage e livelli di riproducibilità | Proposta | 0.2.1 |
 | 026 | PR #1: chiusura senza merge, branch conservato come storico | **Proposta, non decisa** | 0.2.1 |
 | 027 | Consegne UNCERTAIN: nessun reinvio automatico per default | **Proposta, non decisa** | 0.2.1 |
+| 028 | Solutore lineare interno in aritmetica razionale esatta con certificato primale-duale | Accettata (decisione dell'utente, revisione F1) | 0.2.2 |
+| 029 | Unità teoriche di capitale; valuta e conversione solo come parametri espliciti | Accettata (decisione dell'utente, revisione F1) | 0.2.2 |
+| 030 | Perimetro F1: solo le strutture di copertura S-A e S-B; ogni altra rifiutata | Accettata (decisione dell'utente, revisione F1) | 0.2.2 |
+| 031 | Soglie di validazione F1 come ipotesi non calibrate, versionate e nella lineage | Accettata (decisione dell'utente, revisione F1) | 0.2.2 |
+| 032 | Budget di tempo della fase decisionale: atomicità, nessun risultato parziale | Accettata (decisione dell'utente, revisione F1) | 0.2.2 |
 
 ---
 
@@ -85,18 +90,22 @@ non sostituiscono l'approvazione complessiva dell'architettura.
 - **Decisione**: si calcolano separatamente `gross_positive` (quote grezze, senza costi né arrotondamenti) e `net_positive` (profitto minimo > 0 dopo commissioni, costi e arrotondamenti). Classi THEORETICAL_ARB, VALIDATED_ARB, SUSPICIOUS_ARB, EXPIRED_ARB assegnate con la tabella di decisione ordinata di ARCHITECTURE §3.3.5, con `class_reason`. **Lordo positivo e netto ≤ 0 ⇒ THEORETICAL (`NET_NOT_POSITIVE`), mai VALIDATED né SUSPICIOUS.** Solo VALIDATED può generare un segnale ACTIVE; SUSPICIOUS è conservato e mostrato, mai notificato come operativo. La soglia minima di ROI per notificare è una regola del Signal Engine, non una classe.
 - **Conseguenze**: `arb_evaluation` salva entrambe le grandezze, classe, motivo, controlli e flag; property test P11.
 
-### ADR-011 — Equivalenza di mercato = MarketSpec + ruleset
-- **Decisione**: ogni quota è associata al ruleset di liquidazione del bookmaker valido a `observed_at`. Gambe con ruleset non equivalenti non si combinano; ruleset sconosciuto impedisce VALIDATED.
-- **Conseguenze**: i profili dei ruleset per i bookmaker ADM vanno compilati a mano dai regolamenti (OPEN_ISSUES).
+### ADR-011 — Equivalenza stretta dei ruleset (rev. 0.2.2)
+- **Contesto**: combinare quote liquidate con regole diverse (periodo, rinvio, abbandono) può trasformare un arbitraggio apparente in una perdita.
+- **Decisione** (approvata dall'utente): ogni quota è associata al ruleset del bookmaker valido a `observed_at`. Due quote si combinano **solo se i ruleset sono identici** su tutti i campi che influiscono sulla liquidazione (periodo, supplementari, regola e termine di rinvio, regola e soglia di abbandono, push): l'identità è verificata confrontando la forma canonica completa (hash e contenuto), non dedotta. Ruleset assente, incompleto (un campo obbligatorio mancante) o non verificato ⇒ controllo `RULESET` UNKNOWN o FAIL ⇒ **mai VALIDATED**. Nessuna equivalenza approssimativa, parziale o inferita. I profili simulati hanno `verification_status = SIMULATION` e non possono essere associati a bookmaker reali.
+- **Conseguenze**: i profili reali dei bookmaker ADM vanno compilati a mano dai regolamenti (OI-03, F3); l'opzione "compatibilità con scenari irregolari" resta esclusa salvo nuova decisione.
 
 ### ADR-012 — Fee schedule per bookmaker, operazione e base (rev. 0.2.1)
 - **Decisione**: commissioni per bookmaker, operazione (BACK/LAY), base di calcolo (`WINNINGS_PER_BET`, `NET_MARKET_WINNINGS`, `STAKE`, `NONE`), aliquota, minimo, periodo di validità, fonte, stato di verifica. Con base `NET_MARKET_WINNINGS` la commissione si calcola per scenario sulla somma dei payoff di tutte le gambe nello stesso mercato dell'exchange (ARCHITECTURE §3.3.3, esempio A4).
 - **Conseguenze**: il profitto si calcola per scenario nel motore generale; fee sconosciuta ⇒ controllo `FEES = UNKNOWN` ⇒ non VALIDATED.
 
-### ADR-013 — Bookmaker: licenza, ruolo e disponibilità separati (rev. 0.2.1)
-- **Contesto**: la v0.2 legava il ruolo PLAYABLE alla licenza ADM come se fosse una sola informazione.
-- **Decisione**: tre dimensioni versionate e indipendenti: (1) **stato della licenza ADM** verificato manualmente sull'elenco ufficiale, con data e fonte; (2) **ruolo nel motore** PLAYABLE/REFERENCE/DISABLED scelto in configurazione, con PLAYABLE ammesso solo se la licenza è VERIFIED_ACTIVE; (3) **disponibilità operativa e limitazioni note**, default UNKNOWN, modificabile solo per dichiarazione manuale dell'utente (il sistema non accede a conti). La licenza è condizione necessaria, **non** garanzia di accesso o di accettazione delle puntate.
-- **Conseguenze**: UNKNOWN mostrato come rischio residuo; LIMITED come WARN; UNAVAILABLE esclude il bookmaker dalle gambe; test di linguaggio sulla licenza.
+### ADR-013 — Bookmaker: licenza, ruolo e disponibilità separati; regime SIMULATION (rev. 0.2.2)
+- **Contesto**: la v0.2 legava il ruolo PLAYABLE alla licenza ADM; il piano F1 ha introdotto licenze simulate, che non devono mai essere confuse con licenze reali verificate.
+- **Decisione**: tre dimensioni versionate e indipendenti: (1) **licenza**; (2) **ruolo nel motore** PLAYABLE/REFERENCE/DISABLED; (3) **disponibilità operativa**, default UNKNOWN, modificabile solo per dichiarazione dell'utente. In più, **due regimi separati e non convertibili**:
+  - bookmaker con `nature = REAL` ↔ licenza solo con `regime = ADM` e stati VERIFIED_ACTIVE / VERIFIED_INACTIVE / NOT_LICENSED / UNVERIFIED (VERIFIED_* richiede data, autore e documento della verifica);
+  - bookmaker con `nature = SIMULATED` (codice con prefisso `SIM_`) ↔ licenza solo con `regime = SIMULATION` e stato **`SIMULATED_ACTIVE`** (valore distinto, mai VERIFIED_ACTIVE).
+  Vincoli del database impediscono ogni incrocio. PLAYABLE richiede VERIFIED_ACTIVE (reale) oppure SIMULATED_ACTIVE (simulato). Un'opportunità simulata può superare i controlli matematici ma porta sempre `context = SIMULATION` e `real_world_eligible = false` (vincolo CHECK): non è mai presentata come opportunità reale verificata o eseguibile. La licenza reale è condizione necessaria, **non** garanzia di accesso o di accettazione delle puntate.
+- **Conseguenze**: UNKNOWN mostrato come rischio residuo; LIMITED come WARN; UNAVAILABLE esclude il bookmaker dalle gambe; test di linguaggio su licenza e contesto simulato.
 
 ### ADR-014 — Valutazione separata dal ciclo di vita
 - **Decisione**: gli esiti (per gamba e complessivi) stanno in `leg_outcome` e `signal_evaluation`, non negli stati del segnale. Esito di una selezione ≠ esito dell'opportunità.
@@ -140,18 +149,18 @@ non sostituiscono l'approvazione complessiva dell'architettura.
 - **Decisione**: il codice della PR #1 è un riferimento, non la base consegnata. Può essere riusato modulo per modulo solo se supera i criteri v0.2.1 (ARCHITECTURE §11).
 - **Conseguenze**: il destino della PR #1 è oggetto della proposta ADR-026; la PR #1 non viene modificata.
 
-### ADR-022 — Limiti di puntata ignoti
-- **Decisione**: i limiti sono `KNOWN` solo se forniti dalla fonte; altrimenti `UNKNOWN` → controllo WARN "capacità non nota", mai inventati.
+### ADR-022 — Limiti di puntata ignoti; vincoli di capacità separati (rev. 0.2.2)
+- **Decisione**: i limiti sono `KNOWN` solo se forniti dalla fonte; altrimenti `UNKNOWN` → controllo WARN "capacità non nota", mai inventati. Liquidità dell'exchange, puntata massima, puntata minima e passo di puntata sono **quattro vincoli distinti**, ognuno con valore, denominazione (unità simulate o valuta), stato KNOWN/UNKNOWN e fonte; la conversione verso le unità teoriche segue ADR-029.
 - **Conseguenze**: nessun segnale dichiara una capacità che il sistema non conosce.
 
-### ADR-023 — Decimal per quote e importi (rev. 0.2.1)
-- **Decisione**: quote, commissioni, puntate, liability e profitti in `Decimal` (NUMERIC su PostgreSQL). Float ammesso solo nei modelli statistici e nel solutore lineare delle puntate; ogni risultato del solutore è convertito in Decimal, arrotondato e rivalutato (ADR-024).
-- **Conseguenze**: su SQLite i decimali si salvano come stringa normalizzata; test di round-trip.
+### ADR-023 — Decimal per quote e importi; nessun float nei calcoli decisionali (rev. 0.2.2)
+- **Decisione**: quote, commissioni, puntate, liability e profitti in `Decimal` (NUMERIC su PostgreSQL). Il solutore delle puntate lavora in **razionali esatti** (ADR-028): **nessun float** in alcun calcolo che concorra a una decisione del motore di arbitraggio (lordo, netto, classe, controlli). Il float resta ammesso solo nei modelli statistici (F6, livello R2).
+- **Conseguenze**: su SQLite i decimali si salvano come stringa normalizzata; i valori razionali non decimali (es. `400/447`) si salvano anche in forma esatta `p/q` nel payload canonico; test di architettura che vieta `float` nei moduli del motore.
 
-### ADR-024 — Motore semplificato all-BACK e motore generale a matrice di payoff
+### ADR-024 — Motore semplificato all-BACK e motore generale a matrice di payoff (rev. 0.2.2)
 - **Contesto**: `S = Σ 1/o` e `S < 1` valgono solo per coperture di sole BACK su esiti mutuamente esclusivi ed esaustivi.
-- **Decisione**: due motori. Il **semplificato** (formule originali) si usa solo sotto le condizioni di ARCHITECTURE §3.3.2. Il **generale** calcola per ogni scenario il payoff di ogni gamba BACK o LAY, la liability delle LAY, le commissioni secondo la base della fee schedule, il profitto netto per scenario, il minimo su `Ω_main`, la verifica su `Ω_irr` e la completezza della copertura; le puntate ottime vengono da un programma lineare (float), poi convertite, arrotondate e rivalutate in Decimal.
-- **Conseguenze**: esempi A1–A5 e property test P1–P11 come criteri F1; i due motori devono coincidere dove entrambi si applicano.
+- **Decisione**: due motori. Il **semplificato** (formule originali, in razionali esatti) si usa solo sotto le condizioni di ARCHITECTURE §3.3.2 e **rifiuta con errore** ogni input fuori condizione, in particolare qualunque gamba LAY. Il **generale** calcola per ogni scenario payoff BACK e LAY, liability, commissioni per operazione e sul netto di mercato, profitto netto, minimo su `Ω_main`, verifica su `Ω_irr` e completezza della copertura; le puntate ottime vengono dal solutore esatto di ADR-028, poi arrotondate sul passo con enumerazione completa dei candidati (F1_PLAN §M8) e **rivalutate in Decimal**: si salva solo il profitto ricalcolato sulle puntate arrotondate.
+- **Conseguenze**: esempi A1–A5 ed E1–E11 (F1_PLAN §2) e property test P1–P11 come criteri F1; dove entrambi si applicano i due motori coincidono **esattamente** (uguaglianza di razionali, non tolleranza).
 
 ### ADR-025 — Integrità della lineage e livelli di riproducibilità
 - **Contesto**: `decision_input(fact_table, fact_id)` era un riferimento polimorfico non verificabile dal database; la v0.2 prometteva ricostruzioni bit-identiche senza condizioni.
@@ -167,3 +176,24 @@ non sostituiscono l'approvazione complessiva dell'architettura.
 - **Contesto**: un reinvio dopo esito incerto può duplicare il messaggio; non reinviare può perderlo.
 - **Proposta**: default senza reinvio automatico; coda di riconciliazione manuale con azioni registrate (confermato consegnato → SENT; reinvia → PENDING; abbandona → FAILED), con autore e istante; un'opzione di reinvio automatico potrà essere aggiunta in futuro come configurazione esplicita.
 - **Stato**: in attesa di decisione dell'utente; si applica in F2.
+
+### ADR-028 — Solutore lineare interno in aritmetica razionale esatta
+- **Contesto**: il piano v0.2.1 prevedeva un solutore in virgola mobile (R2), con tolleranze nella decisione `> 0` e risultati dipendenti dall'ambiente.
+- **Decisione** (approvata dall'utente): simplesso a due fasi scritto nel progetto, su `fractions.Fraction`, senza dipendenze numeriche aggiuntive. Requisiti: (1) conversione Decimal → Fraction esatta (`Fraction(Decimal)`), float rifiutati; (2) **certificato**: per ogni soluzione OPTIMAL si verificano esattamente ammissibilità primale, ammissibilità duale e **uguaglianza esatta** dei valori obiettivo primale e duale; certificato non verificato ⇒ esito `CERTIFICATE_FAILED`; (3) degenerazione e soluzioni multiple: ordine canonico di variabili e vincoli, regola di Bland (terminazione garantita), secondo stadio lessicografico a `t = t*` fissato (massimizzare `Σ_ω P(ω)`), poi la base finale di Bland: risultato unico e deterministico; (4) esiti diversi da OPTIMAL con certificato (INFEASIBLE, UNBOUNDED, ITERATION_LIMIT, CERTIFICATE_FAILED) ⇒ controllo `SOLVER` UNKNOWN ⇒ **nessuna opportunità** nuova e mai VALIDATED; (5) nessun float in nessun passo decisionale.
+- **Riproducibilità**: l'output dipende solo da input esatti e da regole deterministiche (nessuna iterazione su insiemi non ordinati, nessun seme, nessuna dipendenza da piattaforma o librerie numeriche): livello **R1** su qualunque macchina, database e versione di Python supportata. Verificata in CI confrontando byte per byte le valutazioni tra SQLite e PostgreSQL e tra Python 3.11–3.13, e con la ricostruzione dalla lineage.
+- **Conseguenze**: ADR-023 e ADR-024 rev. 0.2.2; ARCHITECTURE §3.3.3 ("il solutore lavora in virgola mobile") va allineato nella prossima revisione dell'architettura.
+
+### ADR-029 — Unità teoriche di capitale; valuta solo come parametro esplicito
+- **Decisione** (approvata dall'utente): il motore lavora in **unità teoriche** con capitale impegnato di riferimento `T = 100`. Nessuna conversione monetaria è implicita o intrinseca al motore. Valuta (`currency`) e valore dell'unità (`unit_value`) sono parametri **espliciti** di configurazione, senza default; un vincolo espresso in valuta (passo, minimo, massimo, liquidità) si converte in unità solo se `unit_value` è dichiarato per quella valuta, altrimenti è trattato come UNKNOWN. In F1 i vincoli dei bookmaker simulati sono dichiarati direttamente in **unità simulate** (`SIM_UNITS`), senza valuta. Ogni risultato è etichettato "teorico" e "simulato".
+- **Conseguenze**: nessun importo in euro appare negli output F1; il test di linguaggio verifica le etichette.
+
+### ADR-030 — Perimetro F1: strutture di copertura supportate
+- **Decisione** (approvata dall'utente): in F1 sono supportate **solo** S-A (tre BACK su 1, X, 2 in tre gambe distinte) e S-B (BACK + LAY sulla stessa selezione, LAY su exchange). Il classificatore di struttura restituisce `UNSUPPORTED_STRUCTURE` per qualunque altra combinazione e il motore **rifiuta** l'input senza produrre risultati parziali. Estensioni richiedono una nuova approvazione.
+- **Conseguenze**: numero di gambe ≤ 3 in F1 (S-A 3, S-B 2); test espliciti di rifiuto.
+
+### ADR-031 — Soglie di validazione F1 come ipotesi non calibrate
+- **Decisione** (approvata dall'utente): le soglie di freschezza, allineamento, prossimità al calcio d'inizio e anomalia sono configurabili, versionate in `config_version`, referenziate da ogni `decision` (lineage) e marcate `calibration_status = UNCALIBRATED_HYPOTHESIS` in un insieme separato (`thresholds.f1_hypothesis`) dai futuri parametri empirici (`thresholds.empirical`, F3). Non sono mai presentate come soglie scientificamente validate.
+
+### ADR-032 — Budget di tempo della fase decisionale
+- **Decisione** (approvata dall'utente): obiettivo ≤ 10 s per la fase decisionale sul simulatore di riferimento (F1_PLAN §M15). Il budget è controllato durante il calcolo; se viene superato la fase si interrompe e **l'intera transazione della fase viene annullata**: nessuna valutazione, nessuna classe, nessun VALIDATED derivante da un calcolo incompleto; il ciclo è registrato come FAILED con motivo `DECISION_BUDGET_EXCEEDED`. Le istanze aperte restano nello stato precedente fino al ciclo successivo completo.
+
