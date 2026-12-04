@@ -1,5 +1,8 @@
 # Fase 1 — European Multi-Bookmaker Arbitrage Engine
 
+> **Nota v0.2 (2026-12-04)**: questo documento descrive il **prototipo v0.1** (PR #1), trattato come
+> spike (ADR-021). Non riflette i requisiti dell'architettura v0.2: vedi [ARCHITECTURE.md](ARCHITECTURE.md) §11.
+
 Configurazione: competizioni europee · arbitraggio puro · tutti i mercati supportati con
 normalizzazione rigorosa · modalità esclusivamente informativa · Streamlit · Telegram.
 

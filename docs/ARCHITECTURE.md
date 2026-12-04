@@ -1,10 +1,35 @@
 # FOOTBALL QUANT — Architettura tecnica e piano di sviluppo
 
-Stato: **proposta (v0.1)**, nessun codice applicativo ancora scritto.
-Data: 2026-12-04.
+Versione: **0.2 (proposta, in attesa di approvazione)** · Data: 2026-12-04 · Sostituisce: v0.1
 
-> Il sistema analizza, stima e segnala. **Non** piazza scommesse, non si collega a conti
-> di gioco, non gestisce denaro. Ogni "puntata" mostrata è una distribuzione teorica in unità.
+> Il sistema analizza, stima e segnala. **Non** piazza scommesse, **non** si collega a conti di
+> gioco, **non** gestisce denaro. Ogni importo mostrato è espresso in **unità teoriche**.
+> Un arbitraggio matematico non è mai presentato come opportunità operativamente garantita.
+
+Documenti collegati (parte integrante della v0.2):
+
+| Documento | Contenuto |
+|---|---|
+| [ADR.md](ADR.md) | Registro delle decisioni architetturali |
+| [DATA_MODEL.md](DATA_MODEL.md) | Schema dati aggiornato |
+| [FLOWS.md](FLOWS.md) | Diagrammi dei flussi e macchine a stati |
+| [PLAN.md](PLAN.md) | Piano di sviluppo rivisto, dipendenze, criteri di accettazione F0 e F1 |
+| [TRACEABILITY.md](TRACEABILITY.md) | Matrice requisiti → moduli → test |
+| [OPEN_ISSUES.md](OPEN_ISSUES.md) | Criticità ancora aperte |
+| [DATA_SOURCES.md](DATA_SOURCES.md) | Confronto delle fonti reali (da approvare) |
+
+---
+
+## 0. Stato del progetto e rapporto con il prototipo
+
+- Esiste un **prototipo** del motore di arbitraggio (PR #1, branch `claude/football-quant-phase1`),
+  costruito sulla v0.1 su dati simulati. Al 2026-12-04 i suoi 137 test sono stati eseguiti e superati,
+  ma **verificano la semantica v0.1, non i requisiti v0.2**.
+- La v0.2 introduce requisiti che il prototipo **non soddisfa** (vedi §11). Il prototipo è trattato
+  come *spike* (ADR-021): il suo codice potrà essere riusato in F0/F1 solo dopo l'adeguamento e il
+  superamento dei criteri di accettazione v0.2.
+- Questa revisione non contiene codice applicativo. Nessun test v0.2 è stato scritto né eseguito:
+  tutti i test citati sono **pianificati**.
 
 ---
 
@@ -12,43 +37,43 @@ Data: 2026-12-04.
 
 ### 1.1 Requisiti funzionali
 
-| # | Requisito | Modulo |
-|---|-----------|--------|
-| F1 | Raccogliere fixtures, risultati, statistiche, xG, quote, formazioni, indisponibili, notizie | Data Engine, News |
-| F2 | Stimare probabilità 1X2, Over/Under, BTTS con Poisson, Dixon-Coles, Elo | Statistical Engine |
-| F3 | Confrontare quote tra bookmaker e rilevare arbitraggi con distribuzione teorica delle puntate | Arbitrage Engine |
-| F4 | Calcolare quota equa ed EV, confrontare modello e mercato, rilevare value | Value Engine |
-| F5 | Generare, aggiornare, far scadere e revocare segnali con istruzioni, condizioni e scadenze | Signal Engine |
-| F6 | Registrare e valutare ogni segnale, inclusi quelli scartati e revocati | Signal Engine, Backtest |
-| F7 | Dashboard web (overview, partite, opportunità, arbitraggio, statistiche, storico, performance, config) | Dashboard |
-| F8 | Notifiche Telegram (nuovo segnale, aggiornamento quote, scadenza, revoca) | Telegram |
+| # | Requisito | Modulo | Priorità |
+|---|-----------|--------|----------|
+| F1 | Raccogliere eventi, quote, risultati; in seguito statistiche, xG, formazioni, indisponibili, notizie | Data Engine, News | Alta (eventi, quote, risultati) |
+| F2 | Rilevare, classificare e validare arbitraggi tra bookmaker europei | Arbitrage Engine | **Massima** |
+| F3 | Generare, aggiornare, revocare, far scadere segnali; conservare candidati e respinti | Signal Engine | Massima |
+| F4 | Valutare ogni segnale: esito per gamba ed esito complessivo, persistenza, CLV (value) | Evaluation | Alta |
+| F5 | Stimare probabilità 1X2, Over/Under, BTTS con Poisson, Dixon-Coles, Elo | Statistical Engine | Media (dopo validazione arbitraggio) |
+| F6 | Quota equa, EV, confronto con il mercato, value | Value Engine | Media |
+| F7 | Dashboard web con composizione dei dati visibile | Dashboard | Alta |
+| F8 | Notifiche Telegram con consegna tracciata | Notifier | Alta |
 
-### 1.2 Requisiti non funzionali (derivati dalle regole)
+### 1.2 Requisiti non funzionali
 
-| Regola | Traduzione tecnica |
-|--------|--------------------|
-| Non inventare dati mancanti | Campi mancanti restano `NULL`; nessun default "plausibile". Un'imputazione esplicita è `ESTIMATED` e porta il metodo usato. |
-| Fonte e timestamp per ogni dato | Ogni record di dato ha `source_id`, `observed_at` (validità alla fonte), `fetched_at` (acquisizione), `ingestion_run_id`. Vincoli `NOT NULL` a livello DB. |
-| Reale / simulato / stimato | Enum `DataNature = REAL \| SIMULATED \| ESTIMATED` su ogni record; propagazione: un output derivato prende la natura "peggiore" dei suoi input. La UI mostra un banner quando compaiono dati non reali. |
-| Quote obsolete, API giù | TTL per quota configurabile per mercato; `ProviderResult` con stato `OK \| PARTIAL \| UNAVAILABLE \| RATE_LIMITED`; circuit breaker per provider; health in dashboard. |
-| Niente segnali con dati insufficienti | **Data Quality Gate** obbligatorio prima di ogni segnale; sotto soglia → segnale `REJECTED` con motivo, mai emesso. |
-| Probabilità ≠ certezza | Ogni probabilità ha intervallo di incertezza; linguaggio dei messaggi vincolato ("stima", mai "sicuro"); metriche di calibrazione visibili. |
-| No leakage | Query *point-in-time* (`as_of`) ovunque; `Clock` iniettabile; modelli versionati con `trained_until`; backtest walk-forward; test automatici anti-leakage. |
-| Registrare negativi e revocati | Tabella `signal` + `signal_event` append-only; nessuna cancellazione fisica. |
-| Nessuna esecuzione automatica | Nessun modulo di esecuzione; nessuna dipendenza da API di conto; test che verifica l'assenza di client "betting/placement". |
-| Nessuna API key nel codice | Segreti solo da variabili d'ambiente (`pydantic-settings`), `.env` in `.gitignore`, `.env.example` senza valori; scansione segreti in CI. |
+| Regola | Traduzione tecnica v0.2 |
+|---|---|
+| Non inventare dati | Ogni valore ha `value_status` ∈ {PRESENT, MISSING, UNAVAILABLE, NOT_APPLICABLE}; una stima è un dato `ESTIMATED` con metodo e input registrati (§2.5) |
+| Fonte e timestamp | Quattro tempi distinti: `observed_at`, `fetched_at`, `available_at`, `decision_at` (§2.4) |
+| Reale / simulato / stimato | `data_nature` per ogni fatto; i derivati portano la **composizione** degli input, non un valore "peggiore" (§2.5) |
+| Quote obsolete, API giù | Freschezza su `observed_at` e `fetched_at`; stato del provider registrato; nessun dato sostitutivo |
+| Niente segnali con dati insufficienti | Validazione obbligatoria; esito REJECTED conservato con motivo |
+| Probabilità ≠ certezza | Intervalli di incertezza; vincoli di linguaggio verificati da test; rischi residui sempre esposti |
+| No leakage | Query point-in-time formali; lineage degli input; test con dati futuri avvelenati |
+| Registrare negativi e revocati | Candidati, respinti, revocati, scaduti e ogni versione sono conservati |
+| Nessuna esecuzione | Nessun modulo di esecuzione né credenziali di conti; test di architettura |
+| Nessuna API key nel codice | Segreti solo da ambiente; scansione nei test |
+| Robustezza | Lock di ciclo, idempotenza, transazioni, outbox transazionale, test su PostgreSQL |
 
-### 1.3 Limiti reali da tenere presenti
+### 1.3 Limiti reali
 
-- **Arbitraggio**: le opportunità vere sono rare, brevi e spesso dovute a quote ritardate o errori palesi
-  (che i bookmaker annullano). Regole di settlement diverse tra operatori (es. ritiro, sospensione,
-  "tempi regolamentari") possono rompere la copertura. Il sistema deve segnalarle come *teoriche* con
-  questi rischi esplicitati.
-- **Value betting**: un EV positivo stimato dipende interamente dalla calibrazione del modello. Contro un
-  mercato efficiente (es. quote di chiusura degli operatori più sharp) il modello deve **dimostrare**
-  in backtest di battere il mercato, altrimenti i segnali di value restano in modalità osservazione.
-- **Metrica chiave**: oltre a ROI teorico, la *Closing Line Value* (CLV), molto meno rumorosa del ROI
-  su campioni piccoli.
+- **Arbitraggio**: le opportunità reali sono rare, brevi, spesso dovute a quote in ritardo o errate
+  (annullabili dal bookmaker). Tra la prima e l'ultima giocata la quota può cambiare o la puntata
+  può essere rifiutata o limitata. Regolamenti diversi possono rompere la copertura. Questi rischi
+  residui sono parte di ogni segnale.
+- **Value betting**: dipende dalla calibrazione; va dimostrato con CLV e calibrazione fuori campione.
+- **Operatori**: per un utente in Italia sono giocabili solo i bookmaker con licenza ADM (ADR-013);
+  gli altri servono solo come riferimento di prezzo. I bookmaker possono limitare o chiudere i conti
+  di chi pratica arbitraggio (vedi [DATA_SOURCES.md](DATA_SOURCES.md) §6).
 
 ---
 
@@ -57,359 +82,401 @@ Data: 2026-12-04.
 ### 2.1 Vista a strati
 
 ```
-                    ┌────────────────────────────┐   ┌─────────────────────┐
-                    │  Dashboard (Streamlit)     │   │  Telegram notifier  │
-                    └─────────────┬──────────────┘   └──────────┬──────────┘
-                                  │ legge (read-only)            │ consuma eventi
-┌─────────────────────────────────┴──────────────────────────────┴──────────┐
-│                           APPLICATION / ORCHESTRAZIONE                     │
-│   Scheduler (cicli) ── Pipeline ingest ── Pipeline analisi ── Outbox eventi │
-└───────┬───────────────────┬────────────────────┬───────────────────┬───────┘
-        │                   │                    │                   │
-┌───────▼──────┐  ┌─────────▼────────┐  ┌────────▼────────┐  ┌───────▼────────┐
-│ DATA ENGINE  │  │ STATISTICAL ENG. │  │ ARBITRAGE / VAL │  │ SIGNAL ENGINE  │
-│ ingest, ER,  │  │ Poisson, DC, Elo │  │ devig, EV, arb  │  │ gate, ciclo di │
-│ quality      │  │ calibrazione     │  │                 │  │ vita, audit    │
-└───────┬──────┘  └─────────┬────────┘  └────────┬────────┘  └───────┬────────┘
-        │                   │                    │                   │
-┌───────▼───────────────────▼────────────────────▼───────────────────▼───────┐
-│              REPOSITORY LAYER (SQLAlchemy 2.0, query point-in-time)         │
-│                 SQLite (sviluppo)  ⇄  PostgreSQL (produzione)               │
-└───────▲─────────────────────────────────────────────────────────────────────┘
-        │ DTO normalizzati (Pydantic) con source / timestamp / data_nature
-┌───────┴─────────────────────────────────────────────────────────────────────┐
-│ PROVIDER (plugin indipendenti): simulated/* │ csv_storico │ odds_api │ news… │
-└─────────────────────────────────────────────────────────────────────────────┘
+      Dashboard (sola lettura)             Notifier (consuma outbox)
+                 │                                   │
+┌────────────────┴───────────────────────────────────┴──────────────────┐
+│ ORCHESTRAZIONE: scheduler + lock di ciclo · fase ingestione · fase     │
+│ decisione (decision_at fisso) · fase valutazione · outbox transazionale│
+└───┬───────────────┬────────────────┬────────────────┬─────────────────┘
+    │               │                │                │
+ DATA ENGINE    ARBITRAGE ENGINE  SIGNAL ENGINE   EVALUATION    (poi: STATISTICAL, VALUE, NEWS)
+ ingestione,    equivalenza,      ciclo di vita,  esiti gamba,
+ identità,      calcolo,          versioni,       persistenza,
+ qualità        classificazione   transizioni     CLV (value)
+    │               │                │                │
+┌───┴───────────────┴────────────────┴────────────────┴─────────────────┐
+│ REPOSITORY POINT-IN-TIME: as_of(T) su fatti append-only + lineage      │
+│            SQLite (sviluppo/test)  ·  PostgreSQL (CI e produzione)     │
+└───▲────────────────────────────────────────────────────────────────────┘
+    │ DTO con provenienza
+ PROVIDER (plugin): simulati · reali solo dopo approvazione
 ```
 
-Principi:
-
-1. **Motore centrale indipendente dai provider**: i provider producono solo DTO standard; il resto del
-   sistema non conosce mai il formato della fonte.
-2. **Funzioni pure per la matematica**: stats, arbitraggio e value sono funzioni pure (input →
-   output), senza I/O, quindi testabili con property-based testing.
-3. **Append-only per i fatti**: quote, eventi dei segnali, notizie non si sovrascrivono; si aggiunge
-   una nuova osservazione. Questo rende possibile la ricostruzione point-in-time.
-4. **Dashboard e Telegram solo in lettura/consumo**: non contengono logica di business.
-5. **Outbox per le notifiche**: il Signal Engine scrive eventi in tabella; il notifier li consuma.
-   Se Telegram è giù, nulla si perde e nulla si duplica (idempotenza per `event_id`).
+Principi (invariati dalla v0.1, rafforzati):
+1. Motore indipendente dai provider (contratto unico, DTO standard).
+2. Matematica in funzioni pure, verificata con property-based testing.
+3. Fatti append-only; le tabelle "correnti" sono cache derivate e ricostruibili (ADR-008).
+4. **I motori non leggono le tabelle direttamente**: solo tramite il repository point-in-time,
+   che restituisce anche i riferimenti per la lineage (ADR-007).
+5. Dashboard e Notifier non contengono logica decisionale.
 
 ### 2.2 Stack
 
-| Ambito | Scelta | Motivo |
-|--------|--------|--------|
-| Linguaggio | Python 3.12 | richiesto; tipizzazione moderna |
-| Modelli dati / config | Pydantic v2, pydantic-settings | validazione DTO, segreti da env |
-| ORM / migrazioni | SQLAlchemy 2.0 + Alembic | stesso schema su SQLite e PostgreSQL |
-| Calcolo | NumPy, SciPy (`optimize.minimize`, `stats.poisson`), Pandas | richiesto |
-| ML futuro | scikit-learn | richiesto, fase successiva |
-| HTTP | httpx + tenacity | timeout, retry con backoff, rispetto di `Retry-After` |
-| Scheduler | APScheduler (MVP: comando CLI `fq cycle`) | semplice, nessun broker |
-| Dashboard | Streamlit | richiesto |
-| Telegram | chiamate dirette Bot API via httpx (`sendMessage`, `editMessageText`) | nessuna dipendenza pesante, solo invio |
-| Log | structlog (JSON) | tracciabilità per run |
-| Qualità | pytest, hypothesis, ruff, mypy, pre-commit, CI GitHub Actions | richiesto + verificabilità |
+| Ambito | Scelta |
+|---|---|
+| Linguaggio | Python ≥ 3.11 |
+| Validazione / config | Pydantic v2, pydantic-settings |
+| ORM / migrazioni | SQLAlchemy 2.0 + **Alembic** (obbligatorio da F0) |
+| Database | SQLite (sviluppo e test rapidi), **PostgreSQL** (CI e produzione) |
+| Numeri | `Decimal` per quote, commissioni e importi; float solo nei modelli statistici (ADR-023) |
+| Calcolo | NumPy, SciPy, Pandas; scikit-learn in fase successiva |
+| Test | pytest, hypothesis; PostgreSQL in CI (servizio o container) |
+| Dashboard / notifiche | Streamlit; Telegram Bot API |
 
 ### 2.3 Flusso di un ciclo
 
+Diagrammi completi in [FLOWS.md](FLOWS.md).
+
 ```
-1. Scheduler avvia ciclo (run_id)
-2. Data Engine: per ogni provider abilitato → health → fetch → DTO → validazione
-   → entity resolution (squadre/partite) → persistenza append-only → quality report
-3. Statistical Engine: per partite in finestra, usa il modello attivo (addestrato con cutoff
-   < kickoff) → matrice punteggi → probabilità mercati + intervalli
-4. Value Engine: ultima quota valida per (partita, mercato, selezione, bookmaker) entro TTL
-   → devig consenso → EV vs modello
-5. Arbitrage Engine: best price per selezione tra bookmaker con quote fresche e mercato
-   equivalente → somma implicite → stake teoriche → margine netto
-6. Signal Engine: candidati → Data Quality Gate → regole → CREATE / UPDATE / REVOKE / EXPIRE
-   → ogni transizione = signal_event + outbox
-7. Notifier: consuma outbox → Telegram → notification_log
-8. Settlement (job separato): risultati finali → esito teorico, CLV
+1. Acquisizione del lock di ciclo (se occupato: ciclo saltato e registrato)
+2. INGESTIONE: per ogni provider, transazione propria
+   fetch → validazione contratto → identità → fatti append-only con observed_at/fetched_at
+   → commit: available_at = istante del commit
+3. DECISIONE: decision_at = clock.now() fissato una sola volta
+   lettura con as_of(decision_at) → rilevamento → classificazione → validazione
+   → transizioni dei segnali → lineage → eventi in outbox, tutto nella stessa transazione
+4. VALUTAZIONE (asincrona): esiti per gamba quando esiste un risultato ufficiale; persistenza; CLV
+5. CONSEGNA: il notifier consuma l'outbox (at-least-once, deduplicazione best-effort)
 ```
+
+### 2.4 Modello temporale e point-in-time (nuovo)
+
+| Tempo | Definizione | Chi lo fissa |
+|---|---|---|
+| `observed_at` | Istante in cui il fatto era vero alla fonte (es. ultimo aggiornamento della quota dichiarato dal bookmaker) | La fonte; può mancare o essere impreciso |
+| `fetched_at` | Istante in cui il sistema ha ricevuto la risposta | Orologio del sistema |
+| `available_at` | Istante da cui il dato è utilizzabile per decisioni = commit della transazione di ingestione | Orologio del sistema; `available_at ≥ fetched_at` |
+| `decision_at` | Istante logico della decisione (valutazione, previsione, transizione) | Fissato all'inizio della fase decisionale |
+
+**Regola fondamentale**: un fatto `f` può contribuire a una decisione `d` solo se
+`f.available_at ≤ d.decision_at`. Per la freschezza delle quote si usa `decision_at − observed_at`
+(età alla fonte) e si controlla anche `decision_at − fetched_at` (età della nostra copia).
+Se `observed_at` manca, la quota non supera il controllo di freschezza alla fonte (non si sostituisce
+con `fetched_at`).
+
+**Query point-in-time.** Per una tabella di fatti con chiave logica `k` e versioni successive:
+
+```
+as_of(T) = { v ∈ versions(k) : v.available_at ≤ T
+             ∧ ∄ v' ∈ versions(k) : v.available_at < v'.available_at ≤ T }   (parità risolta da id)
+```
+
+Implementazione di riferimento (SQL):
+
+```sql
+SELECT * FROM (
+  SELECT f.*, ROW_NUMBER() OVER (PARTITION BY <chiave logica>
+                                 ORDER BY available_at DESC, id DESC) AS rn
+  FROM odds_quote_fact f
+  WHERE f.available_at <= :decision_at AND <filtri>
+) x WHERE rn = 1;
+```
+
+- Le correzioni di una fonte sono nuove versioni: `as_of(T)` restituisce ciò che era noto a T.
+- Le cache "correnti" possono servire la fase live solo se ogni riga rispetta la regola; backtest e
+  ricostruzioni usano sempre i fatti.
+- Disponibilità **registrata** (live) e **presunta** (storico importato) sono distinte:
+  `availability_basis ∈ {RECORDED, ASSUMED}`. Un backtest dichiara quali ammette; mai mescolate in
+  silenzio.
+- Dati con precisione temporale ridotta (`time_precision ∈ {EXACT, MINUTE, HOUR, DAY, UNKNOWN}`):
+  un dato a precisione DAY è utilizzabile per decisioni solo con `decision_at ≥` fine del giorno
+  UTC + ritardo di pubblicazione configurato; UNKNOWN solo per valutazioni ex post (ADR-020).
+- Incoerenze temporali (`observed_at > fetched_at + tolleranza`) → flag `CLOCK_SKEW`, dato non
+  utilizzabile per decisioni finché non chiarito.
+
+**Lineage.** Ogni decisione registra una riga `decision` (tipo, `decision_at`, versione del codice,
+hash della configurazione) e una riga `decision_input` per ogni fatto utilizzato (tabella, id della
+versione esatta, ruolo, `available_at`, natura). L'insieme degli input è anche riassunto da un hash.
+Da queste righe ogni previsione, valutazione di arbitraggio e versione di segnale è ricostruibile.
+
+### 2.5 Natura del dato e stato del valore (nuovo)
+
+`data_nature` **non è una scala**: REAL, SIMULATED ed ESTIMATED sono categorie con regole diverse.
+
+| Natura | Significato | Obblighi |
+|---|---|---|
+| REAL | Proviene da una fonte esterna approvata | `source_id`, `ingestion_run_id` |
+| SIMULATED | Generato dal simulatore | `simulation_run_id`, seed |
+| ESTIMATED | Calcolato dal sistema a partire da altri dati | `estimation_method`, lineage degli input |
+
+`value_status` è indipendente dalla natura:
+
+| Stato | Significato |
+|---|---|
+| PRESENT | Valore presente |
+| MISSING | La fonte ha risposto ma il campo atteso non c'era |
+| UNAVAILABLE | La fonte non era raggiungibile, non copre il dato o non è stata interrogata |
+| NOT_APPLICABLE | Il campo non ha senso in quel contesto (es. minuto per una partita non iniziata) |
+
+Un dato mancante **non** diventa mai stimato automaticamente: la stima è una decisione esplicita
+di un modulo, registrata come nuovo fatto ESTIMATED.
+
+**Composizione.** Ogni output derivato conserva la composizione dei propri input, es.
+`{"REAL": 6, "ESTIMATED": 1}` più i riferimenti di lineage. Le regole d'uso sono **politiche**
+esplicite, non una precedenza:
+- P1: un segnale operativo richiede tutte le gambe e l'evento `REAL`.
+- P2: SIMULATED e REAL non si combinano mai nella stessa decisione.
+- P3: un output con input SIMULATED è etichettato simulato e notificato solo sul canale demo.
+- P4: input ESTIMATED ammessi nei modelli statistici, con dichiarazione; non ammessi come quote di una gamba.
+
+La dashboard mostra la composizione di ogni segnale, opportunità e previsione.
 
 ---
 
 ## 3. Moduli
 
 ### 3.1 DATA ENGINE
-- **Provider registry**: provider dichiarati in config (`providers.yaml`), caricati per nome; abilitazione
-  per ambiente. Aggiungere un provider = nuovo pacchetto in `providers/` + voce di config.
-- **Entity resolution**: mappatura nomi/ID esterni → entità interne (`team_alias`, `match_source_ref`).
-  Corrispondenze incerte finiscono in **quarantena** (mai indovinate) e sono visibili in dashboard.
-- **Data quality**: per partita calcola freschezza, completezza, numero di fonti di quote, confidenza ER.
-- **Resilienza**: timeout, retry con backoff, circuit breaker, rate limit per provider, stato persistito
-  in `provider_health`.
+- Ingestione per provider in transazione propria; idempotenza su (fonte, impronta della richiesta,
+  hash della risposta); fatti append-only con provenienza completa; quarantena per dati non
+  identificabili o non normalizzabili.
+- Identità: registro di riferimento autorevole; alias con metodo, confidenza e periodo di validità;
+  nessuna creazione implicita di squadre o competizioni.
+- Eventi: stato (fase, punteggio, minuto) come fatti nel tempo, non come campi sovrascritti.
+  Rinvii e cambi di orario sono nuove versioni dell'evento, non nuovi eventi.
+- Bookmaker: ruolo **PLAYABLE** (licenza ADM, giocabile dall'Italia) o **REFERENCE** (solo riferimento).
+- Provider: stato (OK, DEGRADED, DOWN, RATE_LIMITED) registrato per ogni chiamata; se un provider è
+  giù le sue quote invecchiano e diventano obsolete, non vengono sostituite.
 
-### 3.2 STATISTICAL ENGINE
-- **Poisson indipendente**: attacco/difesa per squadra + vantaggio casa, stima MLE con pesi di decadimento
-  temporale `exp(-ξ·Δt)`; vincolo di identificabilità (somma attacchi = 0).
-- **Dixon-Coles**: correzione τ(ρ) sui punteggi bassi (0-0, 1-0, 0-1, 1-1) + decadimento temporale.
-- **Elo**: rating con vantaggio casa e moltiplicatore per scarto reti; usato come feature e come modello
-  di confronto (1X2 tramite regressione ordinale sulla differenza Elo).
-- **Variante xG** (quando i dati xG reali esistono): stessa struttura su xG invece che gol; mai mischiare
-  xG stimati e reali senza marcatura.
-- **Mercati**: dalla matrice punteggi (0..10 × 0..10) → 1X2, Over/Under su linee .5, BTTS.
-- **Incertezza**: intervalli via bootstrap parametrico o Hessiana inversa.
-- **Valutazione**: log-loss, Brier, RPS (1X2), curve di calibrazione; confronto con probabilità di
-  mercato senza margine come benchmark.
+### 3.2 STATISTICAL ENGINE (dopo la validazione dell'arbitraggio)
+- **Una sola distribuzione congiunta dei punteggi** per (partita, modello, `decision_at`): tutti i
+  mercati (1X2, Over/Under, BTTS) derivano da essa → coerenza per costruzione (ADR-019).
+- **Probabilità residua**: la matrice è troncata a G gol; G si sceglie in modo che la massa esclusa
+  sia < ε (es. 1e-9, calcolata con le CDF marginali); la massa residua è salvata (`tail_mass`).
+  Nessuna rinormalizzazione silenziosa: se applicata, è dichiarata e identica per tutti i mercati.
+- Invarianti verificate: P(1)+P(X)+P(2)=1−tail; P(Over L)+P(Under L)=1 per linee .5;
+  P(BTTS sì) = 1 − P(H=0) − P(A=0) + P(0,0); coerenza 1X2 ↔ doppia chance.
+- **Poisson**: attacco/difesa + vantaggio casa, decadimento temporale, **regolarizzazione L2**
+  (shrinkage verso la media) con iperparametri scelti in walk-forward.
+- **Dixon-Coles**: correzione τ(ρ) con vincolo che garantisce probabilità non negative
+  (ρ ∈ [max(−1/λ, −1/μ), min(1/(λμ), 1)]). Limiti documentati: indipendenza oltre i punteggi bassi,
+  forze statiche nella finestra, nessuna informazione su formazioni, identificabilità debole tra
+  campionati senza avversari comuni (coppe europee), neopromosse e inizio stagione. Condizioni d'uso:
+  campione minimo per squadra (es. ≥ 10 partite nella finestra, da calibrare); altrimenti esito
+  `INSUFFICIENT_SAMPLE` e nessuna previsione.
+- **Elo**: con vantaggio casa e moltiplicatore per scarto; 1X2 tramite regressione ordinale; non
+  produce da solo Over/Under.
+- **Incertezza parametrica**: covarianza da Hessiana (approssimazione di Laplace) o bootstrap
+  parametrico, propagata ai mercati per campionamento → intervalli.
+- **xG**: `xg_nature ∈ {REAL (fornito da una fonte), ESTIMATED (calcolato dal sistema)}`, o assente.
+  Ogni variante di modello dichiara quali nature accetta; mai mescolate in silenzio.
+- **Addestramento point-in-time**: un modello usato a `decision_at` è addestrato solo su partite con
+  risultato `available_at ≤ decision_at`; il set di addestramento è registrato nella lineage.
+- Valutazione: log-loss, Brier, RPS, curve di calibrazione, confronto con il mercato senza margine.
 
-### 3.3 ARBITRAGE ENGINE
-- Probabilità implicita `p_i = 1/o_i` (con commissione exchange: `o_eff = 1 + (o-1)(1-c)`).
-- Arbitraggio se `Σ p_i < 1`; margine `m = 1/Σp_i − 1`.
-- Stake teoriche per capitale nominale `S`: `s_i = S · p_i / Σp_i` (payoff uguale su ogni esito);
-  arrotondamento ai tagli e ricalcolo del margine *dopo* l'arrotondamento.
-- Controlli: stessa definizione di mercato (stessa linea, stessa regola di settlement), età massima di
-  ogni gamba, scarto temporale massimo tra gambe, margine minimo, **margine sospetto** (oltre soglia =
-  probabile quota errata → segnalato come "da verificare", non come opportunità).
+### 3.3 ARBITRAGE ENGINE (priorità)
+**Formule (invariate, verificate con property-based testing):**
+`S = Σ 1/quota_i`; arbitraggio matematico se `S < 1`; margine teorico `1 − S`; ROI teorico
+`1/S − 1`; puntata `s_i = T · (1/quota_i)/S` (stesso ritorno lordo su ogni esito).
+Con commissioni si usa la quota effettiva della gamba e si ricalcola il profitto netto per ogni
+esito (scenari di liquidazione); l'opportunità vale per il **minimo** profitto netto tra gli esiti.
 
-### 3.4 VALUE ENGINE
-- Quota equa `= 1/p_model`; `EV = p_model · o − 1`.
-- Rimozione margine dal mercato: moltiplicativo, potenza, Shin; consenso = media/mediana dei
-  bookmaker freschi (o riferimento sharp se disponibile).
-- Value se: `EV ≥ soglia` **sul limite inferiore** dell'intervallo di `p_model`, quota ≥ quota minima,
-  divergenza modello–mercato sotto un tetto (divergenza estrema = più probabile errore del modello →
-  `REJECTED: MODEL_MARKET_DIVERGENCE`).
-- Kelly frazionato mostrato **solo come indicatore teorico in unità**, disattivabile.
+**Equivalenza** (ADR-011): due quote sono combinabili solo se hanno la stessa classe di equivalenza
+= `MarketSpec` (tipo, periodo, linea dal lato casa, squadra) + **ruleset di liquidazione** del
+bookmaker per quel tipo di mercato (tempo regolamentare/supplementari/rigori, partita sospesa o
+rinviata, gestione del push). Ruleset sconosciuto → l'opportunità non può essere VALIDATED.
 
-### 3.5 NEWS INTELLIGENCE
-- Ingest da fonti configurate (inizialmente RSS/fonti ufficiali dopo verifica ToS).
-- Deduplicazione (hash contenuto, URL canonico), estrazione entità (squadra/giocatore tramite alias).
-- Classificazione MVP a regole + dizionari (INJURY, SUSPENSION, LINEUP, COACH, TRANSFER, OTHER),
-  con affidabilità della fonte. Fase successiva: classificatore scikit-learn.
-- Effetto: le notizie **non** modificano automaticamente le probabilità nell'MVP; generano flag sul
-  segnale (es. "notizia di indisponibilità non incorporata nel modello") e possono causarne la revoca.
+**Commissioni e costi** (ADR-012): tabella `fee_schedule` per bookmaker e **tipo di operazione**
+(BACK, LAY), base di calcolo (vincita netta per mercato, vincita lorda, puntata), aliquota, minimo,
+periodo di validità, fonte e stato di verifica. Per gli exchange la commissione si applica alla
+vincita netta sul mercato, non alla singola puntata. Le gambe LAY (banca su exchange) sono supportate
+con responsabilità (liability) e commissione propria. Commissione sconosciuta → non VALIDATED.
+**Arrotondamenti**: puntate arrotondate al passo del bookmaker (se noto, altrimenti a 0,01 unità) e
+profitto ricalcolato dopo l'arrotondamento; minimo di puntata noto → controllo.
+
+**Classificazione delle opportunità** (ADR-010), distinta dal ciclo di vita del segnale:
+
+| Classe | Condizione |
+|---|---|
+| THEORETICAL_ARB | `S < 1` sulle migliori quote disponibili a `decision_at`; validazione non superata o non ancora eseguita |
+| VALIDATED_ARB | Tutti i controlli bloccanti superati e nessun indizio di anomalia |
+| SUSPICIOUS_ARB | Controlli bloccanti superati ma ≥ 1 indizio di anomalia (ROI oltre soglia, quota fuori consenso o riferimento sharp, unico bookmaker, salto recente di quota) |
+| EXPIRED_ARB | Un'opportunità prima osservata non è più valida (quota cambiata/sospesa/obsoleta, calcio d'inizio, evento non giocabile) — stato terminale dell'istanza |
+
+**Validazione**: dati essenziali, stesso evento (confidenza di identità), stato dell'evento,
+equivalenza di mercato e ruleset, natura dei dati (politiche §2.5), freschezza alla fonte e della
+copia, **allineamento temporale** tra le gambe (massima distanza tra gli `observed_at`), stima dello
+scostamento d'orologio della fonte, disponibilità (sospensioni), completezza degli esiti su tutti i
+risultati possibili, limiti noti (limiti ignoti = capacità "non nota", ADR-022), profitto netto dopo
+commissioni, costi e arrotondamenti, plausibilità. Esiti di ogni controllo: PASS, WARN, FAIL, UNKNOWN.
+
+**Linguaggio**: ogni opportunità mostra "teorico" e l'elenco dei **rischi residui** (variazione di
+quota tra le giocate, rifiuto o limitazione della puntata, annullamento per errore palese,
+differenze di regolamento, sospensione). Parole come "garantito", "sicuro", "certo" sono vietate
+nei testi (verificato da test).
+
+**Storico delle gambe**: ogni valutazione referenzia la **versione esatta** del fatto-quota di ogni
+gamba; l'opportunità conserva la sequenza delle valutazioni nel tempo.
+
+### 3.4 VALUE ENGINE (dopo lo Statistical Engine)
+- Quota equa `1/p`, `EV = p·o − 1` sul limite inferiore dell'intervallo di `p`.
+- Rimozione del margine (moltiplicativo, potenza, Shin) con metodo registrato.
+- Tetto alla divergenza modello–mercato; `INSUFFICIENT_SAMPLE` propagato.
+- Valutazione tramite CLV (§3.9) e calibrazione, mai solo ROI.
+
+### 3.5 NEWS INTELLIGENCE (fase successiva)
+Invariata nell'impostazione v0.1; ogni notizia ha `published_at` (= observed_at), `fetched_at`,
+`available_at`; può causare revoche ma non modifica probabilità senza un modello dichiarato.
 
 ### 3.6 SIGNAL ENGINE
-Ciclo di vita:
+- Stati del ciclo di vita: **CANDIDATE, REJECTED, ACTIVE, UPDATED, REVOKED, EXPIRED**.
+  Transizioni ammesse (tutte le altre vietate e rifiutate dal codice):
 
-```
-CANDIDATE ──gate KO──▶ REJECTED (motivo)
-    │
-    └─gate OK─▶ ACTIVE ──quota/probabilità cambia──▶ ACTIVE (UPDATED, nuova versione)
-                  │
-                  ├── condizione invalidante (quota < minima, notizia, quota obsoleta) ─▶ REVOKED
-                  ├── scadenza (valid_until / kickoff − buffer) ─────────────────────────▶ EXPIRED
-                  └── partita conclusa ─▶ SETTLED (esito teorico, CLV)
-```
-Ogni segnale contiene: tipo (ARB/VALUE), partita, mercato, selezione/gambe, quota osservata e
-bookmaker, **quota minima accettabile**, probabilità con intervallo, EV o margine, **condizioni di
-validità**, `valid_until`, punteggio qualità dati, versione modello, natura dei dati, motivazione.
-Deduplicazione per chiave (partita, mercato, selezione, tipo); aggiornamenti con isteresi per evitare
-spam.
+| Da | A | Condizione |
+|---|---|---|
+| — | CANDIDATE | Nuova opportunità valutata dalle regole di segnalazione |
+| CANDIDATE | REJECTED | Non VALIDATED, SUSPICIOUS, politica di natura, soglie, qualità (motivo obbligatorio) |
+| CANDIDATE | ACTIVE | VALIDATED e conforme alle regole |
+| ACTIVE, UPDATED | UPDATED | Cambiano gambe, quote, puntate o metriche oltre isteresi |
+| ACTIVE, UPDATED | REVOKED | Condizione di validità violata prima della scadenza |
+| ACTIVE, UPDATED | EXPIRED | Scadenza raggiunta o evento non più giocabile |
 
-### 3.7 DASHBOARD (Streamlit, multipage)
-Overview (salute provider, banner natura dati, segnali attivi) · Partite (dettaglio, probabilità,
-quote, notizie) · Opportunità (value) · Arbitraggio · Statistiche modello (calibrazione, metriche) ·
-Storico segnali (inclusi REJECTED/REVOKED con motivo) · Performance (ROI teorico in unità, CLV,
-hit-rate, per tipo/mercato/campionato) · Configurazioni (sola lettura nell'MVP; segreti mai mostrati).
+  REJECTED, REVOKED ed EXPIRED sono terminali: una ricomparsa genera un nuovo CANDIDATE.
+- **Versioni immutabili**: ogni transizione crea una `signal_version` con il contenuto completo
+  (gambe, quote, versioni dei fatti, puntate teoriche, condizioni, scadenza, rischi, composizione,
+  riferimento di lineage). Ogni versione è ricostruibile.
+- Concorrenza: transizioni con controllo ottimistico di versione (compare-and-set).
+- La **valutazione** (esiti) non è uno stato del ciclo di vita (ADR-014).
 
-### 3.8 TELEGRAM
-Messaggi: 🆕 nuovo segnale · 🔄 aggiornamento quota · ⏳ in scadenza · ❌ revoca · ✅ esito.
-Ogni messaggio indica natura dei dati (es. **[SIMULATO]**), timestamp della quota, scadenza, quota
-minima, e la dicitura che si tratta di una stima. Token e chat id solo da env; invio idempotente.
+### 3.7 DASHBOARD
+Pagine: Overview, Live Opportunities, Pre-Match Opportunities, Matches, Bookmakers, Historical
+Signals, Performance, Settings, più **Data Lineage** (dettaglio input di un segnale o previsione).
+Visualizza: classe dell'opportunità, composizione dei dati, rischi residui, versioni del segnale,
+metriche separate (ROI teorico, persistenza, CLV, calibrazione). Banner fisso con dati non reali.
+
+### 3.8 TELEGRAM / NOTIFIER
+- **Outbox transazionale** (ADR-016): gli eventi sono scritti nella stessa transazione delle
+  transizioni; ogni evento ha un `event_id` univoco.
+- Consegna **at-least-once**, deduplicazione **best-effort**: Telegram `sendMessage` non è
+  idempotente, quindi la consegna esatta una sola volta non è garantita né promessa.
+- Stati di consegna: PENDING → SENDING (con lease) → SENT | RETRY_WAIT | FAILED | **UNCERTAIN**.
+  UNCERTAIN = richiesta inviata senza risposta (timeout, crash): un nuovo invio può duplicare il
+  messaggio, quindi segue una politica configurabile e il testo include il riferimento `event_id`
+  per riconoscere i duplicati.
+- Backoff esponenziale, rispetto di `retry_after`, numero massimo di tentativi, coda dei falliti.
+- Si conservano `event_id`, `message_id` di Telegram e chat di destinazione (in forma hash nei log).
+
+### 3.9 EVALUATION (nuovo modulo)
+- **Esito per gamba**: per ogni gamba di un arbitraggio, esito della selezione (WIN, LOSS, PUSH,
+  HALF_WIN, HALF_LOSS, VOID) calcolato dal risultato ufficiale e dal ruleset del bookmaker.
+- **Esito dell'opportunità**: profitto teorico in unità se tutte le gambe fossero state giocate alle
+  quote segnalate; confronto tra esito previsto e realizzato (scostamenti = rischio di regolamento).
+- **Arbitraggio — metriche di persistenza e qualità**: durata, conferme successive, sopravvivenza a
+  +30/+60/+120 s, evoluzione del margine, quota di SUSPICIOUS poi rivelatisi errori, latenza
+  `observed_at → notifica`, contributo per bookmaker. Il CLV non si usa per l'arbitraggio.
+- **Value — CLV** (definizione in [DATA_MODEL.md](DATA_MODEL.md) §7): quota del segnale, quote
+  successive e **quota di chiusura** conservate; `CLV_fair = o_segnale · p_chiusura_equa − 1`
+  (metrica principale) e `CLV_prezzo = o_segnale / o_chiusura − 1`. Senza chiusura valida il CLV è
+  **non definito**, non zero.
+- ROI teorico, CLV, calibrazione e qualità delle opportunità sono riportati **separatamente**.
 
 ---
 
 ## 4. Schema dati
 
-Convenzioni: tutti i timestamp in UTC (`timestamptz` in PostgreSQL); colonne di provenienza
-obbligatorie su ogni tabella di fatti: `source_id`, `observed_at`, `fetched_at`, `ingestion_run_id`,
-`data_nature`.
-
-### 4.1 Provenienza e operatività
-| Tabella | Campi principali |
-|---------|------------------|
-| `data_source` | id, name, kind (fixtures/odds/stats/news…), is_paid, tos_notes, enabled |
-| `ingestion_run` | id, source_id, started_at, finished_at, status, records_in, records_rejected, error |
-| `provider_health` | source_id, checked_at, status, latency_ms, last_error |
-
-### 4.2 Anagrafiche
-| Tabella | Campi principali |
-|---------|------------------|
-| `competition`, `season` | id, name, country / competition_id, label, start, end |
-| `team` / `team_alias` | id, name, country / team_id, source_id, external_name, external_id, confidence |
-| `player` / `player_alias` | id, name, team_id / come sopra |
-| `bookmaker` | id, name, kind (BOOKMAKER/EXCHANGE), commission, region, active |
-| `match` | id, competition_id, season_id, home_team_id, away_team_id, kickoff_utc, status |
-| `match_source_ref` | match_id, source_id, external_id |
-| `entity_quarantine` | source_id, raw_payload, reason, created_at, resolved_at |
-
-### 4.3 Fatti (append-only)
-| Tabella | Campi principali |
-|---------|------------------|
-| `match_result` | match_id, home_goals, away_goals, ht_home, ht_away, final (bool) + provenienza |
-| `team_match_stats` | match_id, team_id, xg, shots, shots_on_target, possession… (nullable) + provenienza |
-| `odds_snapshot` | match_id, bookmaker_id, market (1X2/OU/BTTS), line, selection, price, is_closing + provenienza |
-| `lineup` | match_id, team_id, player_id, role, is_starter, confirmed + provenienza |
-| `availability` | player_id, team_id, status (OUT/DOUBTFUL/SUSPENDED), reason, expected_return + provenienza |
-| `news_item` | id, url, title, body_hash, published_at, category, reliability, entities(json) + provenienza |
-
-Indice chiave: `odds_snapshot(match_id, market, line, selection, bookmaker_id, observed_at DESC)`.
-
-### 4.4 Modelli e segnali
-| Tabella | Campi principali |
-|---------|------------------|
-| `model_run` | id, model_name, version, params(json), **trained_until**, trained_at, metrics(json), data_nature |
-| `prediction` | id, model_run_id, match_id, market, line, selection, prob, prob_low, prob_high, created_at, inputs_as_of |
-| `arbitrage_opportunity` | id, match_id, market, line, sum_implied, margin, oldest_leg_age_s, detected_at |
-| `arbitrage_leg` | opportunity_id, selection, bookmaker_id, odds_snapshot_id, price, stake_fraction |
-| `signal` | id, type, status, match_id, market, line, selection, prediction_id?, opportunity_id?, price, min_price, ev_or_margin, quality_score, valid_until, conditions(json), reason, data_nature, version, created_at, updated_at |
-| `signal_event` | id, signal_id, event_type (CREATED/UPDATED/REJECTED/REVOKED/EXPIRED/SETTLED), at, payload(json) |
-| `signal_outcome` | signal_id, settled_at, result (WIN/LOSS/PUSH/VOID), closing_price, clv, pnl_units |
-| `outbox` / `notification_log` | event_id, channel, payload, status, attempts, sent_at, external_message_id |
-
----
+Schema completo in [DATA_MODEL.md](DATA_MODEL.md). Variazioni principali rispetto alla v0.1:
+colonne temporali e di provenienza standard su ogni fatto; `value_status`, `time_precision`,
+`availability_basis`; ruleset e fee schedule versionati; classificazione e valutazioni delle
+opportunità; versioni e transizioni dei segnali; esiti per gamba; closing line; lineage
+(`decision`, `decision_input`); outbox con consegne; lock di ciclo; quote in `Decimal`.
 
 ## 5. Interfacce standard dei provider
 
-```python
-# providers/base.py (bozza di contratto, non implementazione)
-class DataNature(StrEnum): REAL = "REAL"; SIMULATED = "SIMULATED"; ESTIMATED = "ESTIMATED"
-class ProviderStatus(StrEnum): OK; PARTIAL; UNAVAILABLE; RATE_LIMITED; AUTH_ERROR
-
-class Provenance(BaseModel):          # obbligatoria su ogni DTO
-    source: str
-    observed_at: datetime             # tz-aware, UTC
-    fetched_at: datetime
-    data_nature: DataNature
-
-class ProviderResult(BaseModel, Generic[T]):
-    status: ProviderStatus
-    items: list[T]
-    errors: list[str]
-    retry_after_s: float | None
-
-class ProviderMeta(BaseModel):
-    name: str; capabilities: set[Capability]; is_paid: bool
-    data_nature: DataNature; rate_limit_per_min: int | None
-
-class Provider(ABC):
-    meta: ProviderMeta
-    def healthcheck(self) -> ProviderHealth: ...
-
-class FixturesProvider(Provider):     def fixtures(self, competition, date_from, date_to) -> ProviderResult[FixtureDTO]
-class ResultsProvider(Provider):      def results(self, competition, date_from, date_to) -> ProviderResult[ResultDTO]
-class StatsProvider(Provider):        def team_match_stats(self, match_refs) -> ProviderResult[TeamStatsDTO]
-class OddsProvider(Provider):         def odds(self, match_refs, markets) -> ProviderResult[OddsQuoteDTO]
-class LineupProvider(Provider):       def lineups(self, match_refs) -> ProviderResult[LineupDTO]
-class AvailabilityProvider(Provider): def availability(self, teams) -> ProviderResult[AvailabilityDTO]
-class NewsProvider(Provider):         def news(self, since) -> ProviderResult[NewsDTO]
-```
-
-Regole del contratto:
-- Un provider **non** scrive nel DB, **non** risolve entità interne, **non** completa campi mancanti.
-- Un provider che fallisce restituisce `UNAVAILABLE` con errore, non solleva eccezioni non gestite.
-- Ogni provider ha test di contratto comuni (stessa suite applicata a tutti: timestamp tz-aware,
-  provenienza presente, quote > 1.0, nessun campo inventato).
-
----
+Invariate nell'impostazione v0.1 (EventProvider, OddsProvider, ResultsProvider, …, `ProviderResult`
+con stato). Aggiunte v0.2:
+- ogni DTO dichiara `observed_at` (o `value_status=MISSING` per il timestamp), `time_precision`, `data_nature`;
+- le quote dichiarano `side` (BACK/LAY), limiti con stato (`KNOWN`/`UNKNOWN`), stato di disponibilità;
+- il provider restituisce l'impronta della richiesta e l'hash della risposta (idempotenza);
+- un provider reale esiste nel registro solo con `approval_status = APPROVED` (ADR-006);
+- suite di test di contratto comune, eseguita su risposte registrate.
 
 ## 6. Struttura del repository
 
-Il progetto vive alla radice del repository dedicato `Arbitrage-Bet` (decisione D1).
+Repository autonomo `Ak1lle/Arbitrage-Bet` (ADR-001). Struttura v0.1 mantenuta, con aggiunte:
 
 ```
-Arbitrage-Bet/
-├── pyproject.toml            # dipendenze, ruff, mypy, pytest
-├── README.md
-├── .env.example              # solo nomi variabili, nessun valore
-├── config/
-│   ├── settings.example.yaml # soglie, TTL, campionati, mercati
-│   └── providers.example.yaml
-├── docs/
-│   ├── ARCHITECTURE.md       # questo documento
-│   ├── DATA_SOURCES.md       # confronto fonti (da approvare)
-│   ├── adr/                  # decisioni architetturali
-│   └── modules/              # una pagina per modulo
-├── migrations/               # Alembic
-├── src/football_quant/
-│   ├── core/                 # settings, clock, logging, enum, errori
-│   ├── domain/               # DTO Pydantic e modelli di dominio
-│   ├── db/                   # modelli SQLAlchemy, sessione, repository point-in-time
-│   ├── providers/
-│   │   ├── base.py  registry.py
-│   │   └── simulated/        # generatore con "verità" nota (forze squadre, quote con margine)
-│   ├── ingestion/            # pipeline, entity resolution, data quality
-│   ├── stats/                # poisson, dixon_coles, elo, markets, calibration
-│   ├── arbitrage/
-│   ├── value/                # devig, ev
-│   ├── news/
-│   ├── signals/              # rules, gate, lifecycle
-│   ├── notify/               # outbox, telegram, formatter
-│   ├── backtest/             # walk-forward, metriche, CLV
-│   ├── dashboard/            # app Streamlit + pages/
-│   └── cli.py                # fq init-db | simulate | cycle | backtest | settle
-└── tests/
-    ├── unit/  property/  contract/  integration/  leakage/
-    └── fixtures/
+migrations/                 Alembic (obbligatorio)
+src/football_quant/
+  core/        settings, clock, tempi (observed/fetched/available/decision), enum, decimal
+  lineage/     decision, decision_input, composizione della natura
+  repository/  query point-in-time (unico accesso ai fatti per i motori)
+  providers/   contratto, registro con stato di approvazione, simulati
+  ingestion/   pipeline, identità, quarantena, idempotenza
+  markets/     MarketSpec, ruleset, equivalenza, liquidazione
+  fees/        fee schedule per bookmaker e operazione
+  arbitrage/   calcolo, rilevamento, classificazione, validazione
+  signals/     ciclo di vita, versioni, transizioni
+  evaluation/  esiti per gamba, persistenza, CLV
+  notify/      outbox, consegna, Telegram
+  stats/ value/ news/   (fasi successive)
+  dashboard/  cli.py
+tests/ unit/ property/ contract/ leakage/ integration/ postgres/ architecture/
 ```
-
----
 
 ## 7. Strategia di test
 
-| Livello | Esempi |
-|---------|--------|
-| Unit | formula stake arbitraggio, devig, EV, matrice punteggi → mercati (somme = 1) |
-| Property (hypothesis) | per ogni insieme di quote: payoff arbitraggio uguale su tutti gli esiti; `Σp<1 ⇔ margine>0`; probabilità in [0,1] |
-| Recupero parametri | dati simulati con forze note → Poisson/DC devono recuperarle entro tolleranza |
-| Contratto provider | stessa suite su ogni provider |
-| Leakage | un modello per partita X non vede risultati/quote con `observed_at ≥ kickoff(X)`; backtest con dati futuri "avvelenati" deve restare invariato |
-| Lifecycle | transizioni ammesse/vietate, revoca su quota < minima, scadenza, rejected per qualità |
-| Integrazione | ciclo completo su SQLite in-memory con provider simulati |
-| Sicurezza | nessuna stringa simile a token nel repo; nessun modulo di placement |
+| Livello | Contenuto |
+|---|---|
+| Unit | formule, liquidazione, equivalenza, fee, transizioni |
+| Property (hypothesis) | arbitraggio (ritorni uguali, segno di S, somma puntate, monotonia delle commissioni), `as_of` contro implementazione di riferimento, invarianti della matrice dei punteggi |
+| Contract | stessa suite per ogni provider, su risposte registrate |
+| **Leakage** | fatti futuri "avvelenati" (quote assurde, risultati falsi con `available_at > decision_at`): output identici con e senza veleno; lineage priva di input futuri |
+| Integration | ciclo completo su SQLite **e** PostgreSQL; concorrenza di cicli; crash simulati dell'outbox |
+| Architecture | i motori non importano modelli ORM dei fatti; nessun codice di esecuzione; nessun segreto |
+| Language | i testi non contengono termini di certezza |
 
----
+Nessun test è dichiarato superato se non eseguito; i report di CI sono l'unica evidenza.
 
-## 8. Fonti dati — confronto preliminare (nessun acquisto, nessuna integrazione senza approvazione)
+## 8. Fonti dati
 
-Informazioni da **riverificare** prima dell'approvazione (prezzi, limiti e termini cambiano spesso).
-
-| Fonte | Dati | Costo indicativo | Note / rischi |
-|-------|------|------------------|---------------|
-| football-data.co.uk (CSV) | risultati storici + quote 1X2/OU di più bookmaker, incl. chiusura | gratuito | ottimo per backtest; non real-time |
-| football-data.org | fixtures, risultati, classifiche | piano gratuito limitato | poche competizioni nel free tier, rate limit basso |
-| API-Football (api-sports) | fixtures, formazioni, infortuni, statistiche, quote | free tier ridotto, poi a pagamento | copertura ampia; quote limitate a alcuni bookmaker |
-| The Odds API | quote pre-match multi-bookmaker (incl. regione EU) | free tier a crediti, poi a pagamento | adatto a value/arbitraggio; credito per richiesta |
-| Betfair Exchange API | prezzi exchange (riferimento "fair") | chiave con condizioni | in Italia giurisdizione separata; verificare idoneità |
-| Understat / FBref | xG, statistiche avanzate | gratuito via scraping | **ToS e rate limit da verificare**; nessuna API ufficiale |
-| Feed RSS testate / siti club | notizie | gratuito | verificare ToS; affidabilità variabile |
-| Sportmonks, Opta/Stats Perform | dati completi | a pagamento | solo dopo validazione del sistema |
-
-Proposta: prima fonte reale = **football-data.co.uk** (gratuita, storica) per validare i modelli; quote
-live solo dopo che il backtest mostra calibrazione accettabile.
-
----
+Vedi [DATA_SOURCES.md](DATA_SOURCES.md). Nessuna fonte reale è collegata; ogni integrazione richiede
+approvazione preventiva (ADR-006). Prezzi e caratteristiche delle API esterne non sono verificati
+direttamente e vanno ricontrollati prima della decisione.
 
 ## 9. Piano di sviluppo
 
-Ogni fase si chiude con: test verdi, documentazione del modulo, revisione con te prima della fase successiva.
+Piano completo con dipendenze e criteri di accettazione in [PLAN.md](PLAN.md). Sequenza:
+**F0** fondamenta → **F1** motore di arbitraggio 1X2 su dati simulati → **F2** segnali, outbox,
+dashboard minima → **F3** dati reali in sola lettura (dopo approvazione) → **F4** Over/Under e BTTS
+→ **F5** valutazione dell'arbitraggio → **F6** Statistical Engine → **F7** Value Engine e CLV →
+**F8** News → **F9** produzione PostgreSQL → **F10** ML.
 
-| Fase | Contenuto | Uscita verificabile |
-|------|-----------|---------------------|
-| **F0 Fondamenta** | struttura repo, settings, Clock, enum, DTO, schema DB + Alembic, contratto provider, registry, CI | `fq init-db` crea lo schema su SQLite; test di contratto e anti-segreti verdi |
-| **F1 Simulatore** | provider simulati con verità nota (forze squadre, risultati, quote con margine, quote obsolete, API giù, arbitraggi iniettati) | stagione sintetica riproducibile da seed, tutto marcato SIMULATED |
-| **F2 Statistical Engine** | Poisson, Dixon-Coles, Elo, mercati, calibrazione, backtest walk-forward | recupero parametri entro tolleranza; test anti-leakage verdi |
-| **F3 Arbitrage + Value** | devig, EV, rilevamento arb, stake teoriche, controlli di freschezza | property test verdi; arbitraggi iniettati trovati, falsi positivi assenti |
-| **F4 Signal Engine** | data quality gate, regole, ciclo di vita, audit, settlement, CLV | storico completo inclusi REJECTED/REVOKED; ciclo `fq cycle` end-to-end |
-| **F5 Dashboard** | pagine Streamlit in sola lettura | dashboard su dati simulati con banner SIMULATO |
-| **F6 Telegram** | outbox, formatter, invio idempotente, modalità dry-run | messaggi verificati in dry-run; invio reale solo con token da env |
-| **F7 News** | ingest, dedup, classificazione a regole, flag/revoche | test su corpus di esempio |
-| **F8 Prima fonte reale** *(dopo approvazione)* | provider CSV storico, entity resolution reale | backtest su dati reali con report calibrazione vs mercato |
-| **F9 Produzione** | PostgreSQL, scheduler, Docker, monitoraggio | deploy documentato |
-| **F10 ML** | feature store point-in-time, modelli scikit-learn | confronto vs Dixon-Coles in walk-forward |
+## 10. Decisioni
 
-**MVP = F0–F6 su dati simulati.**
+- Decisioni prese: [ADR.md](ADR.md) (ADR-001 … ADR-023).
+- Criticità aperte: [OPEN_ISSUES.md](OPEN_ISSUES.md).
 
----
+## 11. Divario tra prototipo (PR #1) e v0.2
 
-## 10. Decisioni aperte
+| Area | Prototipo v0.1 | Richiesto v0.2 |
+|---|---|---|
+| Tempi | `source_updated_at`, `fetched_at` | + `available_at`, `decision_at`, `time_precision`, `availability_basis` |
+| Point-in-time | Tabella corrente letta direttamente | Repository `as_of`; test con dati avvelenati |
+| Lineage | Solo id della quota nelle gambe | `decision` + `decision_input` per ogni decisione |
+| Natura | Precedenza "peggiore" (`Opportunity.data_nature`) | Composizione + politiche; `value_status` |
+| Classificazione | VERIFIED / UNVERIFIED | THEORETICAL / VALIDATED / SUSPICIOUS / EXPIRED |
+| Equivalenza | `MarketSpec` + profilo regolamento unico per bookmaker | Ruleset versionato per bookmaker e tipo di mercato |
+| Commissioni | Un'aliquota sulla vincita per puntata | Fee schedule per operazione (BACK/LAY) e base (netto per mercato) |
+| Gambe LAY | Assenti | Supportate |
+| Numeri | float | Decimal |
+| Segnali | ACTIVE/UPDATED/REVOKED/EXPIRED; storico istantanee | + CANDIDATE/REJECTED; versioni immutabili; transizioni formali con CAS |
+| Valutazione | Assente | Esiti per gamba, persistenza, CLV (value) |
+| Outbox | PENDING/SENT/DRY_RUN/FAILED, senza lease | Transazionale, lease, UNCERTAIN, at-least-once |
+| Concorrenza | Nessun lock | Lock di ciclo, idempotenza dell'ingestione |
+| Database | `create_all`, solo SQLite | Alembic, test su PostgreSQL |
+| Mercati | Tutti attivi | 1X2 attivo; gli altri disattivati fino alla validazione (ADR-004) |
 
-- **D1 Collocazione** — *decisa*: repository dedicato `Ak1lle/Arbitrage-Bet`.
-- **D2 Campionati iniziali**: proposta Serie A + Premier League (+ eventualmente top 5).
-- **D3 Mercati MVP**: 1X2, Over/Under 2.5 (+1.5/3.5), BTTS. Handicap asiatico rimandato.
-- **D4 Bookmaker di riferimento**: quali operatori considerare (es. solo licenza ADM per l'Italia)?
-- **D5 Soglie iniziali**: TTL quote (proposta 120 s pre-match live / 15 min per partite lontane), EV
-  minimo (proposta 3% sul limite inferiore), margine arb minimo (proposta 1%), margine sospetto (> 8%).
-- **D6 Telegram**: una sola chat privata o un canale?
+## 12. Modifiche rispetto alla v0.1
+
+Elenco sintetico; dettagli nelle sezioni e negli ADR.
+1. Modello temporale a quattro tempi, query point-in-time formali, lineage, test anti-leakage (§2.4).
+2. Natura del dato come composizione con politiche; `value_status` separato (§2.5).
+3. Arbitraggio: classificazione in 4 classi, equivalenza con ruleset, fee per operazione, gambe LAY,
+   allineamento temporale, arrotondamenti, rischi residui, storico per gamba (§3.3).
+4. Statistica: matrice unica e coerenza, massa residua, regolarizzazione, incertezza, limiti
+   Dixon-Coles, xG reali/stimati, addestramento point-in-time (§3.2).
+5. Segnali: CANDIDATE/REJECTED, transizioni formali, versioni immutabili, valutazione separata (§3.6, §3.9).
+6. CLV formalizzato per il value; metriche di persistenza per l'arbitraggio (§3.9).
+7. Outbox at-least-once con stato UNCERTAIN e identificativi conservati (§3.8).
+8. Resilienza: lock, idempotenza, transazioni, Alembic, PostgreSQL in CI, dati senza orario (§2.4, DATA_MODEL §9).
+9. Piano riordinato: arbitraggio 1X2 validato prima dei motori statistici (PLAN.md).
+10. Decisioni formalizzate in ADR; criticità aperte elencate.
