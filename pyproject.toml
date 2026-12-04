@@ -4,20 +4,19 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "football-quant"
-version = "0.1.0"
+version = "0.2.1.dev0"
 description = "Analisi quote calcio e rilevamento arbitraggi (solo informativo, nessuna esecuzione di scommesse)"
 requires-python = ">=3.11"
 dependencies = [
-  "sqlalchemy>=2.0",
+  "sqlalchemy>=2.0,<2.1",
+  "alembic>=1.13",
   "pydantic>=2.6",
   "pydantic-settings>=2.2",
-  "numpy>=1.26",
-  "pandas>=2.1",
-  "streamlit>=1.36",
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "hypothesis>=6"]
+postgres = ["psycopg[binary]>=3.1"]
+dev = ["pytest>=8", "hypothesis>=6", "psycopg[binary]>=3.1", "ruff>=0.6"]
 
 [project.scripts]
 fq = "football_quant.cli:main"
@@ -26,8 +25,23 @@ fq = "football_quant.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-football_quant = ["reference/*.json"]
+football_quant = ["reference/*.json", "migrations/*.py", "migrations/versions/*.py", "migrations/alembic.ini"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-q"
+addopts = "-q -p no:cacheprovider"
+markers = [
+  "postgres: test eseguito anche su PostgreSQL (richiede FQ_TEST_PG_URL)",
+  "slow: test lenti (concorrenza, sottoprocessi)",
+]
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+ignore = ["E501"]  # lunghezza gestita dal formatter; le migrazioni generate restano come Alembic le produce
+
+[tool.ruff.lint.per-file-ignores]
+"src/football_quant/migrations/versions/*" = ["E", "I", "UP"]

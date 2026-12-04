@@ -1,15 +1,19 @@
 # FOOTBALL QUANT — Arbitrage-Bet
 
-Piattaforma di analisi delle quote del calcio europeo per il **rilevamento di arbitraggi**,
-con dashboard Streamlit e notifiche Telegram.
+Analisi delle quote del calcio europeo per il **rilevamento di arbitraggi** (1X2 come primo mercato).
 
-> **Solo informativo e manuale.** Il sistema non piazza scommesse, non si collega a conti di
-> gioco e non gestisce denaro. Le "puntate" mostrate sono distribuzioni teoriche in unità.
+> **Solo informativo e manuale.** Il sistema non piazza scommesse, non si collega a conti di gioco
+> e non gestisce denaro.
 
-**Stato: Fase 1 (MVP) completata su DATI SIMULATI.** Nessun provider reale è collegato:
-tutti i dati provengono dal simulatore e sono marcati `SIMULATED` ovunque (database, dashboard,
-Telegram). L'integrazione di fonti reali richiede un confronto delle fonti e la tua approvazione
-(vedi [docs/ARCHITECTURE.md §8](docs/ARCHITECTURE.md)).
+**Stato: F0 — fondamenta (branch `claude/f0-foundations`).** Architettura di riferimento v0.2.1
+approvata. F0 contiene tempi e provenienza, registro dei fatti e lineage, repository point-in-time,
+contratto dei provider, outbox (sola scrittura), lease con heartbeat e fencing, migrazioni Alembic,
+supporto SQLite e PostgreSQL, CI. **Non contiene** ancora motore di arbitraggio, segnali,
+dashboard né Telegram (F1/F2).
+
+**Dati: solo simulati.** Nessuna fonte reale è approvata né collegata; i dati simulati sono marcati
+`SIMULATED` in ogni riga. Le fonti candidate sono in [docs/DATA_SOURCES.md](docs/DATA_SOURCES.md)
+e richiedono approvazione esplicita.
 
 ## Avvio rapido
 
@@ -17,22 +21,21 @@ Telegram). L'integrazione di fonti reali richiede un confronto delle fonti e la 
 python -m venv .venv && . .venv/bin/activate
 pip install -e ".[dev]"
 
-fq simulate --cycles 30 --step 20     # 30 cicli simulati, 20 s simulati tra un ciclo e l'altro
-fq dashboard                          # http://localhost:8501
-pytest                                # test automatici
+fq db upgrade                          # schema (FQ_DATABASE_URL, default SQLite in data/)
+fq simulate --cycles 3 --step 300      # cicli di ingestione su dati simulati, sotto lease
+fq audit                               # audit di integrità della lineage
+pytest                                 # test su SQLite
+FQ_TEST_PG_URL=postgresql+psycopg://utente@host:5432/postgres pytest   # anche su PostgreSQL
 ```
 
-Configurazione con variabili `FQ_*` o file `.env` (vedi [.env.example](.env.example)).
-Senza `FQ_TELEGRAM_ENABLED=true`, `FQ_TELEGRAM_BOT_TOKEN` e `FQ_TELEGRAM_CHAT_ID` le notifiche
-sono in **dry-run**: il testo è registrato nel database ma non inviato.
+Configurazione con variabili `FQ_*` o file `.env` (vedi [.env.example](.env.example)). Nessuna
+credenziale è richiesta.
 
 ## Documentazione
 
-- [Architettura generale e piano](docs/ARCHITECTURE.md)
+- [Architettura v0.2.1](docs/ARCHITECTURE.md) · [ADR](docs/ADR.md) · [Modello dati](docs/DATA_MODEL.md) ·
+  [Flussi](docs/FLOWS.md) · [Piano e criteri](docs/PLAN.md) · [Tracciabilità](docs/TRACEABILITY.md) ·
+  [Criticità aperte](docs/OPEN_ISSUES.md)
+- [Report F0](docs/F0_REPORT.md) · [Moduli F0](docs/modules/README.md)
 - [Confronto delle fonti dati reali (da approvare)](docs/DATA_SOURCES.md)
-- [Fase 1 — motore di arbitraggio: architettura, file, schema, piano, stato](docs/PHASE1_ARBITRAGE.md)
-- Moduli: [collector](docs/modules/collectors.md) · [mercati](docs/modules/markets.md) ·
-  [arbitraggio](docs/modules/arbitrage.md) · [validazione](docs/modules/validation.md) ·
-  [segnali](docs/modules/signals.md) · [simulatore](docs/modules/simulator.md) ·
-  [database](docs/modules/database.md) · [dashboard](docs/modules/dashboard.md) ·
-  [telegram](docs/modules/telegram.md) · [provider](docs/modules/providers.md)
+- [Prototipo v0.1 (storico)](docs/PHASE1_ARBITRAGE.md): codice sul branch `claude/football-quant-phase1`

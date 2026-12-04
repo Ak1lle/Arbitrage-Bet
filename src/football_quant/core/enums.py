@@ -1,36 +1,70 @@
-"""Enumerazioni condivise. Valori stringa: sono anche quelli salvati nel database."""
+"""Enumerazioni condivise. I valori sono salvati come testo nel database (con vincolo CHECK)."""
+
+from __future__ import annotations
 
 from enum import StrEnum
 
 
 class DataNature(StrEnum):
-    """Natura del dato: obbligatoria su eventi, quote, bookmaker, opportunità e segnali."""
+    """Categoria del dato (ADR-009). NON è una scala: nessuna natura "vale più" di un'altra."""
 
     REAL = "REAL"
     SIMULATED = "SIMULATED"
     ESTIMATED = "ESTIMATED"
 
 
-class EventPhase(StrEnum):
-    PRE_MATCH = "PRE_MATCH"
-    LIVE = "LIVE"
-    FINISHED = "FINISHED"
-    POSTPONED = "POSTPONED"
-    CANCELLED = "CANCELLED"
+class ValueStatus(StrEnum):
+    PRESENT = "PRESENT"
+    MISSING = "MISSING"  # la fonte ha risposto ma il campo atteso non c'era
+    UNAVAILABLE = "UNAVAILABLE"  # fonte non raggiungibile, dato non coperto o non interrogato
+    NOT_APPLICABLE = "NOT_APPLICABLE"
 
 
-class QuoteStatus(StrEnum):
-    AVAILABLE = "AVAILABLE"
-    SUSPENDED = "SUSPENDED"
-    CLOSED = "CLOSED"
+class TimePrecision(StrEnum):
+    EXACT = "EXACT"
+    MINUTE = "MINUTE"
+    HOUR = "HOUR"
+    DAY = "DAY"
+    UNKNOWN = "UNKNOWN"
+
+
+class AvailabilityBasis(StrEnum):
+    RECORDED = "RECORDED"  # available_at registrato al commit dell'ingestione
+    ASSUMED = "ASSUMED"  # storico importato: available_at presunto
+
+
+class QualityFlag(StrEnum):
+    CLOCK_SKEW = "CLOCK_SKEW"
 
 
 class ProviderStatus(StrEnum):
     OK = "OK"
-    PARTIAL = "PARTIAL"
-    UNAVAILABLE = "UNAVAILABLE"
+    DEGRADED = "DEGRADED"
+    DOWN = "DOWN"
     RATE_LIMITED = "RATE_LIMITED"
-    AUTH_ERROR = "AUTH_ERROR"
+    ERROR = "ERROR"
+
+
+class IngestionOutcome(StrEnum):
+    STORED = "STORED"
+    FAILED = "FAILED"
+    PROVIDER_UNAVAILABLE = "PROVIDER_UNAVAILABLE"
+
+
+class SourceKind(StrEnum):
+    SIMULATED = "SIMULATED"
+    REAL = "REAL"
+
+
+class ApprovalStatus(StrEnum):
+    PROPOSED = "PROPOSED"
+    APPROVED = "APPROVED"
+    REVOKED = "REVOKED"
+
+
+class CompetitionKind(StrEnum):
+    LEAGUE = "LEAGUE"
+    CUP = "CUP"
 
 
 class BookmakerKind(StrEnum):
@@ -38,63 +72,138 @@ class BookmakerKind(StrEnum):
     EXCHANGE = "EXCHANGE"
 
 
+class KnownStatus(StrEnum):
+    KNOWN = "KNOWN"
+    UNKNOWN = "UNKNOWN"
+
+
+class AliasMethod(StrEnum):
+    REFERENCE = "REFERENCE"
+    MANUAL = "MANUAL"
+    EXACT = "EXACT"
+    FUZZY = "FUZZY"
+
+
+class EventPhase(StrEnum):
+    SCHEDULED = "SCHEDULED"
+    LIVE = "LIVE"
+    HT = "HT"
+    FT = "FT"
+    POSTPONED = "POSTPONED"
+    ABANDONED = "ABANDONED"
+    CANCELLED = "CANCELLED"
+
+
 class MarketType(StrEnum):
+    """Mercati riconosciuti. In F1 è abilitato solo MATCH_1X2 (ADR-004)."""
+
     MATCH_1X2 = "MATCH_1X2"
-    DOUBLE_CHANCE = "DOUBLE_CHANCE"
-    TOTALS = "TOTALS"
-    TEAM_TOTALS = "TEAM_TOTALS"
+    OVER_UNDER = "OVER_UNDER"
     BTTS = "BTTS"
-    EURO_HANDICAP = "EURO_HANDICAP"
     ASIAN_HANDICAP = "ASIAN_HANDICAP"
-    CORRECT_SCORE = "CORRECT_SCORE"
-    ODD_EVEN = "ODD_EVEN"
-    EXACT_GOALS = "EXACT_GOALS"
+    DOUBLE_CHANCE = "DOUBLE_CHANCE"
+    DRAW_NO_BET = "DRAW_NO_BET"
 
 
 class Period(StrEnum):
-    FULL_TIME = "FT"
-    FIRST_HALF = "H1"
-    SECOND_HALF = "H2"
+    FT_REGULAR = "FT_REGULAR"  # tempo regolamentare
+    FIRST_HALF = "FIRST_HALF"
 
 
-class Settlement(StrEnum):
-    """Regola di liquidazione del mercato. Mercati con regole diverse non vengono mai combinati."""
-
-    REGULAR_TIME = "REGULAR_TIME"
-    INCLUDING_EXTRA_TIME = "INCL_EXTRA_TIME"
+class Side(StrEnum):
+    BACK = "BACK"
+    LAY = "LAY"
 
 
-class CheckStatus(StrEnum):
-    PASS = "PASS"
-    WARN = "WARN"
-    FAIL = "FAIL"
+class QuoteAvailability(StrEnum):
+    OPEN = "OPEN"
+    SUSPENDED = "SUSPENDED"
+    CLOSED = "CLOSED"
 
 
-class OpportunityStatus(StrEnum):
-    VERIFIED = "VERIFIED"
-    UNVERIFIED = "UNVERIFIED"
+class ResultStatus(StrEnum):
+    OFFICIAL = "OFFICIAL"
+    PROVISIONAL = "PROVISIONAL"
+    CORRECTED = "CORRECTED"
+
+
+class CycleStatus(StrEnum):
+    RUNNING = "RUNNING"
+    COMPLETED = "COMPLETED"
+    FAILED = "FAILED"
+    SKIPPED = "SKIPPED"
+    ABANDONED = "ABANDONED"
+
+
+class DecisionKind(StrEnum):
+    ARB_EVALUATION = "ARB_EVALUATION"
+    SIGNAL_TRANSITION = "SIGNAL_TRANSITION"
+    PREDICTION = "PREDICTION"
+    VALUE_EVALUATION = "VALUE_EVALUATION"
+    ESTIMATE = "ESTIMATE"
+    EVALUATION = "EVALUATION"
+    TEST = "TEST"  # decisioni fittizie usate solo dai test di F0
+
+
+class Reproducibility(StrEnum):
+    R1 = "R1"  # esatta: funzioni deterministiche su Decimal
+    R2 = "R2"  # condizionata: virgola mobile, identica solo con la stessa impronta d'ambiente
+
+
+class SignalKind(StrEnum):
+    ARBITRAGE = "ARBITRAGE"
+    VALUE = "VALUE"
 
 
 class SignalStatus(StrEnum):
+    CANDIDATE = "CANDIDATE"
+    REJECTED = "REJECTED"
     ACTIVE = "ACTIVE"
     UPDATED = "UPDATED"
     REVOKED = "REVOKED"
     EXPIRED = "EXPIRED"
 
-    @property
-    def is_open(self) -> bool:
-        return self in (SignalStatus.ACTIVE, SignalStatus.UPDATED)
+
+#: Stato fittizio di partenza per la transizione di creazione (— → CANDIDATE).
+SIGNAL_NONE = "NONE"
+
+#: Transizioni ammesse (ARCHITECTURE §3.6). Seminate nella tabella allowed_signal_transition.
+ALLOWED_SIGNAL_TRANSITIONS: tuple[tuple[str, str], ...] = (
+    (SIGNAL_NONE, SignalStatus.CANDIDATE),
+    (SignalStatus.CANDIDATE, SignalStatus.REJECTED),
+    (SignalStatus.CANDIDATE, SignalStatus.ACTIVE),
+    (SignalStatus.ACTIVE, SignalStatus.UPDATED),
+    (SignalStatus.UPDATED, SignalStatus.UPDATED),
+    (SignalStatus.ACTIVE, SignalStatus.REVOKED),
+    (SignalStatus.UPDATED, SignalStatus.REVOKED),
+    (SignalStatus.ACTIVE, SignalStatus.EXPIRED),
+    (SignalStatus.UPDATED, SignalStatus.EXPIRED),
+)
 
 
-class SignalEventType(StrEnum):
-    CREATED = "CREATED"
-    UPDATED = "UPDATED"
-    REVOKED = "REVOKED"
-    EXPIRED = "EXPIRED"
+class OutboxChannel(StrEnum):
+    LIVE = "LIVE"
+    DEMO = "DEMO"
 
 
-class NotificationStatus(StrEnum):
+class DeliveryStatus(StrEnum):
     PENDING = "PENDING"
+    SENDING = "SENDING"
     SENT = "SENT"
-    DRY_RUN = "DRY_RUN"
+    RETRY_WAIT = "RETRY_WAIT"
     FAILED = "FAILED"
+    UNCERTAIN = "UNCERTAIN"
+
+
+class ReconciliationAction(StrEnum):
+    CONFIRMED_DELIVERED = "CONFIRMED_DELIVERED"
+    RESEND = "RESEND"
+    ABANDON = "ABANDON"
+
+
+class DeliveryAttemptOutcome(StrEnum):
+    OK = "OK"
+    HTTP_ERROR = "HTTP_ERROR"
+    TIMEOUT = "TIMEOUT"
+    CRASH_RECOVERED = "CRASH_RECOVERED"
+    LEASE_EXPIRED = "LEASE_EXPIRED"

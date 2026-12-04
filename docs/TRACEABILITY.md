@@ -1,23 +1,29 @@
 # Matrice requisiti → moduli → test — v0.2.1
 
-Data: 2026-12-04. **Tutti i test elencati sono pianificati: nessuno è scritto né eseguito.**
-La colonna "Stato" passerà a "verificato" solo con un report CI. I nomi dei file di test sono
-proposte; saranno confermati in F0 (AC-F0-15).
+Data: 2026-12-04 (aggiornata a fine F0, AC-F0-15).
+
+Stati:
+- **eseguito localmente**: test scritti ed eseguiti in locale su SQLite 3.53.1 e PostgreSQL 16.15
+  (Python 3.13 e 3.11), esito in [F0_REPORT.md](F0_REPORT.md). Diventa "verificato in CI" solo
+  dopo un'esecuzione del workflow `.github/workflows/ci.yml`, **non ancora avvenuta**.
+- **pianificato**: test non ancora scritti (fasi successive). I nomi dei file sono proposte.
+
+Per F0 i nomi indicati sono quelli reali (`file::test`).
 
 Origine: **R** = regola dell'utente, **C** = correzione della revisione v0.2 (C1–C8),
 **K** = correzione finale v0.2.1 (K1–K8), **D** = decisione formalizzata.
 
 | Req | Requisito | Origine | Moduli | Test pianificati | Criterio | Stato |
 |---|---|---|---|---|---|---|
-| RQ-01 | Nessuna esecuzione, nessun conto, unità teoriche | R, D | tutto il sistema | `architecture/test_no_execution.py`, `unit/test_units_label.py` | AC-F0-14, AC-F1-09 | pianificato |
-| RQ-02 | Nessuna API key nel codice | R | core/settings | `architecture/test_no_secrets.py` | AC-F0-14 | pianificato |
-| RQ-03 | Fonti reali solo con approvazione | R, D | providers/registry | `contract/test_registry_approval.py` | AC-F0-13 | pianificato |
-| RQ-04 | Ogni dato ha fonte e quattro tempi | R, C1 | core, ingestion, db | `unit/test_time_model.py`, `integration/test_schema_provenance.py` | AC-F0-03, AC-F0-04 | pianificato |
-| RQ-05 | Query point-in-time corrette | C1 | repository | `property/test_as_of_reference.py` | AC-F0-05 | pianificato |
-| RQ-06 | Nessun leakage (dati futuri avvelenati) | R, C1 | repository, arbitrage, stats | `leakage/test_poisoned_future.py`, `leakage/test_arb_poisoned.py` | AC-F0-06, AC-F1-07 | pianificato |
-| RQ-07 | Lineage: input registrati e decisioni ricostruibili con livelli R1/R2 | C1, C5, K4 | lineage | `integration/test_lineage_rebuild_r1.py`, `integration/test_lineage_rebuild_r2.py` | AC-F0-07, AC-F1-06 | pianificato |
-| RQ-08 | Natura come composizione, politiche P1–P4 | R, C4 | lineage, arbitrage, signals | `unit/test_nature_policies.py` | AC-F0-08, AC-F1-12 | pianificato |
-| RQ-09 | Distinguere mancante, non disponibile, stimato, simulato | R, C4 | core, ingestion | `unit/test_value_status.py` | AC-F0-09 | pianificato |
+| RQ-01 | Nessuna esecuzione, nessun conto, unità teoriche | R, D | tutto il sistema | `architecture/test_architecture.py::test_no_network_or_betting_libraries_imported`, `::test_no_betting_or_network_dependencies_declared`, `::test_no_placement_endpoints_or_functions`; F1: `unit/test_units_label.py` | AC-F0-14, AC-F1-09 | F0 eseguito localmente; F1 pianificato |
+| RQ-02 | Nessuna API key nel codice | R | core/settings | `architecture/test_architecture.py::test_no_secrets_in_repository`, `::test_no_env_file_committed`, `::test_settings_have_no_credential_defaults` | AC-F0-14 | eseguito localmente |
+| RQ-03 | Fonti reali solo con approvazione | R, D | providers/registry | `contract/test_provider_contract.py::test_registry_starts_only_approved_sources`, `::test_registry_rejects_nature_mismatch`, `::TestContractKit` | AC-F0-13 | eseguito localmente |
+| RQ-04 | Ogni dato ha fonte e quattro tempi | R, C1 | core, ingestion, db | `unit/test_time_and_values.py`, `integration/test_schema_migrations.py::test_ac_f0_03_*`, `::test_ac_f0_04_available_before_fetched_rejected_by_database`, `integration/test_ingestion.py::test_quarantine_clock_skew_and_missing_observed` | AC-F0-03, AC-F0-04 | eseguito localmente |
+| RQ-05 | Query point-in-time corrette | C1 | repository | `property/test_as_of_reference.py::test_ac_f0_05_as_of_matches_brute_force` (500 esempi per backend) | AC-F0-05 | eseguito localmente |
+| RQ-06 | Nessun leakage (dati futuri avvelenati) | R, C1 | repository, arbitrage, stats | `leakage/test_poisoned_future.py::test_ac_f0_06_*`; F1: `leakage/test_arb_poisoned.py` | AC-F0-06, AC-F1-07 | F0 eseguito localmente; F1 pianificato |
+| RQ-07 | Lineage: input registrati e decisioni ricostruibili con livelli R1/R2 | C1, C5, K4 | lineage | `integration/test_lineage.py::test_ac_f0_07_*` (4 test) | AC-F0-07, AC-F1-06 | F0 eseguito localmente; F1 pianificato |
+| RQ-08 | Natura come composizione, politiche P1–P4 | R, C4 | lineage, arbitrage, signals | `unit/test_nature_policies.py` (6 test) | AC-F0-08, AC-F1-12 | F0 eseguito localmente; F1 pianificato |
+| RQ-09 | Distinguere mancante, non disponibile, stimato, simulato | R, C4 | core, ingestion | `unit/test_time_and_values.py::test_value_status_categories_are_distinct`, `::test_source_time_requires_consistent_status`, `integration/test_ingestion.py::test_quarantine_clock_skew_and_missing_observed` | AC-F0-09 | eseguito localmente |
 | RQ-10 | Motore semplificato all-BACK con formule originali | C2, K1 | arbitrage/simple | `property/test_simple_engine.py` (P1, P9, P10) | AC-F1-01 | pianificato |
 | RQ-11 | Commissioni per operazione e base, arrotondamenti | C2, K1 | fees, arbitrage | `unit/test_fee_bases.py`, `unit/test_rounding.py`, `property/test_rounding.py` (P7) | AC-F1-02, AC-F1-16 | pianificato |
 | RQ-12 | Equivalenza di mercato e regolamento | C2 | markets | `unit/test_ruleset_equivalence.py`, `property/test_no_mixed_rulesets.py` | AC-F1-03 | pianificato |
@@ -30,11 +36,11 @@ Origine: **R** = regola dell'utente, **C** = correzione della revisione v0.2 (C1
 | RQ-19 | Esito per gamba ≠ esito dell'opportunità, BACK e LAY | C5, K1 | evaluation | `unit/test_leg_outcome.py` | F5 (criteri da definire prima di F5) | pianificato |
 | RQ-20 | CLV formalizzato; non definito senza chiusura | C6 | evaluation | `unit/test_clv.py` | F7 (da definire) | pianificato |
 | RQ-21 | Metriche separate: ROI teorico, CLV, calibrazione, qualità | C6 | evaluation, dashboard | `unit/test_metrics_separation.py` | F5, F7 (da definire) | pianificato |
-| RQ-22 | Outbox: schema, scrittura transazionale, identificativi (F0) | C7, K6 | notify/outbox | `integration/test_outbox_transactional.py` | AC-F0-12 | pianificato |
+| RQ-22 | Outbox: schema, scrittura transazionale, identificativi (F0) | C7, K6 | notify/outbox | `integration/test_outbox.py::test_ac_f0_12_*` (4 test), `architecture/test_architecture.py::test_sending_logic_absent_in_f0` | AC-F0-12 | eseguito localmente |
 | RQ-23 | Consegna at-least-once, retry, UNCERTAIN, riconciliazione, ID conservati (F2) | C7, K6, K8 | notify/delivery | `unit/test_delivery_state_machine.py`, `integration/test_delivery_crash.py`, `integration/test_delivery_concurrency.py` | AC-F2-01 … AC-F2-05 | pianificato |
-| RQ-24 | Cicli concorrenti, idempotenza, transazioni | C8 | orchestration, ingestion | `integration/test_cycle_lease.py`, `integration/test_idempotent_ingestion.py` | AC-F0-10, AC-F0-11 | pianificato |
-| RQ-25 | Test di integrazione PostgreSQL prima della produzione | C8 | db | job CI `postgres`, `postgres/test_*` | AC-F0-01, AC-F0-02 | pianificato |
-| RQ-26 | Storico senza orario gestito | C8 | ingestion, repository | `unit/test_day_precision.py` | AC-F0-04 | pianificato |
+| RQ-24 | Cicli concorrenti, idempotenza, transazioni | C8 | orchestration, ingestion | `integration/test_lease.py::test_ac_f0_10_*` (7 test), `integration/test_ingestion.py::test_ac_f0_11_*` (3 test), `::test_end_to_end_cycles_under_lease` | AC-F0-10, AC-F0-11 | eseguito localmente |
+| RQ-25 | Test di integrazione PostgreSQL prima della produzione | C8 | db | intera suite parametrizzata sul backend (`tests/conftest.py::db`), `integration/test_schema_migrations.py::test_ac_f0_02_*`; job CI `postgres` | AC-F0-01, AC-F0-02 | eseguito localmente su PostgreSQL 16.15; CI non ancora eseguita |
+| RQ-26 | Storico senza orario gestito | C8 | ingestion, repository | `unit/test_usability.py::test_day_precision_only_after_end_of_day_plus_lag` | AC-F0-04 | eseguito localmente |
 | RQ-27 | Coda della matrice: nessuna massa persa, inventata o assegnata arbitrariamente | C3, K2 | stats | `property/test_score_matrix_tail.py`, `unit/test_tail_example_b.py` | F6 (criteri da definire prima di F6) | pianificato |
 | RQ-28 | Regolarizzazione, campione insufficiente, incertezza | C3 | stats | `unit/test_insufficient_sample.py`, `unit/test_uncertainty.py` | F6 | pianificato |
 | RQ-29 | Vincoli e limiti di Dixon-Coles | C3 | stats | `property/test_dixon_coles_rho_bounds.py`, `property/test_dc_marginals.py` | F6 | pianificato |
@@ -46,8 +52,8 @@ Origine: **R** = regola dell'utente, **C** = correzione della revisione v0.2 (C1
 | RQ-35 | Motore generale a matrice di payoff BACK/LAY, liability, profitto minimo | K1 | arbitrage/general | `property/test_general_engine.py` (P2, P3, P4, P6, P8), `unit/test_examples_appendix_a.py` | AC-F1-02, AC-F1-14 | pianificato |
 | RQ-36 | Verifica della copertura completa | K1 | markets/scenarios, arbitrage | `property/test_scenario_partition.py` (P5), `scenario/test_coverage_unknown.py` | AC-F1-15 | pianificato |
 | RQ-37 | Lordo positivo e netto ≤ 0 mai VALIDATED | K3 | arbitrage/classification, db | `property/test_net_not_positive.py` (P11), `integration/test_arb_eval_check.py` | AC-F1-04 | pianificato |
-| RQ-38 | Integrità referenziale della lineage | K4 | lineage, db | `integration/test_lineage_integrity.py`, `integration/test_integrity_audit.py` | AC-F0-16 | pianificato |
-| RQ-39 | Lease con heartbeat, scadenza, owner univoco, fencing, crash recovery | K5 | orchestration | `integration/test_lease_heartbeat.py`, `integration/test_fencing_zombie.py`, `integration/test_crash_recovery.py` | AC-F0-10, AC-F0-17 | pianificato |
+| RQ-38 | Integrità referenziale della lineage | K4 | lineage, db | `integration/test_lineage.py::test_ac_f0_16_*` (5 test), `integration/test_schema_migrations.py::test_ac_f0_16_*` (2 test), `leakage/test_poisoned_future.py::test_ac_f0_06_future_fact_cannot_be_recorded_as_input` | AC-F0-16 | eseguito localmente |
+| RQ-39 | Lease con heartbeat, scadenza, owner univoco, fencing, crash recovery | K5 | orchestration | `integration/test_lease.py::test_ac_f0_10_*`, `::test_ac_f0_17_*` (4 test, incluso crash reale di un sottoprocesso) | AC-F0-10, AC-F0-17 | eseguito localmente |
 | RQ-40 | Licenza, ruolo e disponibilità del bookmaker separati; licenza non è garanzia | K7 | bookmaker, arbitrage, dashboard | `scenario/test_bookmaker_dimensions.py`, `unit/test_language.py` | AC-F1-17, AC-F1-09 | pianificato |
 | RQ-41 | Decisioni operative registrate come proposte, nessuna fonte approvata | K8 | documentazione | Revisione documentale | — | registrato (ADR-026, ADR-027, OI-01) |
 

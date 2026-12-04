@@ -1,39 +1,45 @@
-"""Registro dei provider: nome in configurazione → factory.
+"""Registro dei provider (ADR-006): un provider si avvia solo se la sua fonte è APPROVED.
 
-Solo provider simulati sono implementati in questa fase. Nessun provider reale è collegato:
-aggiungerne uno richiede approvazione (vedi docs/ARCHITECTURE.md §8).
+Nessuna fonte reale è approvata in questa fase: i soli provider avviabili sono i simulati.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from sqlalchemy import select
+from sqlalchemy.orm import Session
 
-from football_quant.core.settings import Settings
-from football_quant.providers.base import Provider
-
-_FACTORIES: dict[str, Callable[[Settings], Provider]] = {}
-
-
-def register(name: str) -> Callable[[Callable[[Settings], Provider]], Callable[[Settings], Provider]]:
-    def deco(factory: Callable[[Settings], Provider]) -> Callable[[Settings], Provider]:
-        _FACTORIES[name] = factory
-        return factory
-
-    return deco
+from football_quant.core.enums import ApprovalStatus, DataNature, SourceKind
+from football_quant.db.models import Source
+from football_quant.providers.contract import Provider
 
 
-def available() -> list[str]:
-    _load_builtin()
-    return sorted(_FACTORIES)
+class ProviderNotApprovedError(RuntimeError):
+    pass
 
 
-def build_providers(settings: Settings) -> list[Provider]:
-    _load_builtin()
-    unknown = [n for n in settings.providers if n not in _FACTORIES]
-    if unknown:
-        raise ValueError(f"provider sconosciuti: {unknown}; disponibili: {sorted(_FACTORIES)}")
-    return [_FACTORIES[n](settings) for n in settings.providers]
+class ProviderRegistry:
+    def __init__(self) -> None:
+        self._providers: dict[str, Provider] = {}
 
+    def register(self, provider: Provider) -> None:
+        if provider.code in self._providers:
+            raise ValueError(f"provider già registrato: {provider.code}")
+        if provider.kind == SourceKind.SIMULATED and provider.data_nature != DataNature.SIMULATED:
+            raise ValueError("un provider simulato deve produrre dati SIMULATED")
+        if provider.kind == SourceKind.REAL and provider.data_nature != DataNature.REAL:
+            raise ValueError("un provider reale deve produrre dati REAL")
+        self._providers[provider.code] = provider
 
-def _load_builtin() -> None:
-    from football_quant.simulation import providers  # noqa: F401  (registra i provider simulati)
+    def codes(self) -> list[str]:
+        return sorted(self._providers)
+
+    def startable(self, session: Session, code: str) -> tuple[Provider, Source]:
+        provider = self._providers[code]
+        source = session.scalar(select(Source).where(Source.code == code))
+        if source is None:
+            raise ProviderNotApprovedError(f"{code}: fonte non registrata")
+        if source.approval_status != ApprovalStatus.APPROVED:
+            raise ProviderNotApprovedError(f"{code}: fonte non approvata ({source.approval_status})")
+        if source.kind != provider.kind:
+            raise ProviderNotApprovedError(f"{code}: tipo di fonte {source.kind} diverso dal provider {provider.kind}")
+        return provider, source

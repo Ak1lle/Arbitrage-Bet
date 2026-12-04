@@ -1,109 +1,118 @@
-"""Riga di comando: fq <comando>.
-
-    fq init-db                         crea lo schema e carica il registro di riferimento
-    fq simulate --cycles 20 --step 20  esegue cicli con orologio simulato (dati SIMULATI)
-    fq cycle                           esegue un ciclo con l'orologio di sistema
-    fq run --interval 30               cicli continui con l'orologio di sistema
-    fq status                          riepilogo dell'ultimo ciclo e dei segnali aperti
-    fq dashboard                       avvia la dashboard Streamlit
-
-Nessun comando piazza scommesse: il sistema è esclusivamente informativo.
-"""
+"""Riga di comando `fq` (F0): database, dati di riferimento, cicli di ingestione simulati, audit."""
 
 from __future__ import annotations
 
 import argparse
-import subprocess
+import json
 import sys
-import time
 from datetime import UTC, datetime
-from pathlib import Path
 
-from sqlalchemy import func, select
-
-from football_quant.core.clock import ManualClock, SystemClock
-from football_quant.core.settings import Settings
-from football_quant.db.models import Cycle, Signal
-from football_quant.db.session import init_db, make_engine, session_factory
-from football_quant.pipeline import CycleReport, Pipeline
-from football_quant.providers.registry import build_providers
+from football_quant.core.env import env_fingerprint, environment_description
+from football_quant.core.settings import get_settings
+from football_quant.core.time import ManualClock, SystemClock
+from football_quant.db.engine import make_engine, make_session_factory
+from football_quant.db.migrate import downgrade, upgrade
 
 
-def _print(report: CycleReport) -> None:
-    prov = ", ".join(f"{k}={v}" for k, v in report.providers.items())
-    print(
-        f"[{report.at:%Y-%m-%d %H:%M:%S}Z] ciclo {report.cycle_id}: eventi={report.events} quote={report.quotes} "
-        f"opportunità={report.opportunities} verificate={report.verified} segnali={report.signal_events} "
-        f"notifiche={report.notifications} ({report.seconds}s) | {prov}"
-    )
+def _engine():
+    return make_engine(get_settings().database_url)
 
 
-def _pipeline(settings: Settings, clock) -> Pipeline:
-    engine = make_engine(settings.database_url)
-    init_db(engine)
-    return Pipeline(settings, session_factory(engine), build_providers(settings), clock)
-
-
-def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(prog="fq", description="FOOTBALL QUANT — arbitraggio (solo informativo)")
-    ap.add_argument("--db", help="URL database (default: FQ_DATABASE_URL)")
-    sub = ap.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("init-db")
-    sim = sub.add_parser("simulate")
-    sim.add_argument("--cycles", type=int, default=20)
-    sim.add_argument("--step", type=float, default=20.0, help="secondi simulati tra un ciclo e l'altro")
-    sim.add_argument("--start", help="istante iniziale ISO-8601 UTC (default: ora corrente)")
-    sim.add_argument("--seed", type=int)
-    sub.add_parser("cycle")
-    run = sub.add_parser("run")
-    run.add_argument("--interval", type=float, default=30.0)
-    sub.add_parser("status")
-    sub.add_parser("dashboard")
-    args = ap.parse_args(argv)
-
-    overrides = {}
-    if args.db:
-        overrides["database_url"] = args.db
-    settings = Settings(**overrides)
-
-    if args.cmd == "init-db":
-        engine = make_engine(settings.database_url)
-        init_db(engine)
-        from football_quant.reference.registry import seed_reference
-
-        with session_factory(engine)() as s:
-            c, t = seed_reference(s, datetime.now(UTC))
-        print(f"schema pronto ({settings.database_url}); registro: {c} competizioni, {t} squadre nuove")
-    elif args.cmd == "simulate":
-        start = datetime.fromisoformat(args.start).astimezone(UTC) if args.start else datetime.now(UTC).replace(microsecond=0)
-        settings = settings.model_copy(update={"sim_base_time": start, **({"sim_seed": args.seed} if args.seed is not None else {})})
-        clock = ManualClock(start)
-        pipe = _pipeline(settings, clock)
-        print("ATTENZIONE: dati SIMULATI. Nessun provider reale è collegato.")
-        for i in range(args.cycles):
-            if i:
-                clock.advance(args.step)
-            _print(pipe.run_cycle())
-    elif args.cmd in ("cycle", "run"):
-        pipe = _pipeline(settings, SystemClock())
-        while True:
-            _print(pipe.run_cycle())
-            if args.cmd == "cycle":
-                break
-            time.sleep(args.interval)
-    elif args.cmd == "status":
-        engine = make_engine(settings.database_url)
-        init_db(engine)
-        with session_factory(engine)() as s:
-            last = s.scalar(select(Cycle).order_by(Cycle.id.desc()).limit(1))
-            print("ultimo ciclo:", last.started_at if last else "nessuno", last.stats if last else "")
-            for status, n in s.execute(select(Signal.status, func.count()).group_by(Signal.status)):
-                print(f"segnali {status}: {n}")
-    elif args.cmd == "dashboard":
-        app = Path(__file__).parent / "dashboard" / "app.py"
-        return subprocess.call([sys.executable, "-m", "streamlit", "run", str(app)])
+def cmd_db(args) -> int:
+    engine = _engine()
+    (upgrade if args.action == "upgrade" else downgrade)(engine)
+    print(f"migrazione {args.action}: completata")
     return 0
 
 
+def cmd_seed(_args) -> int:
+    from football_quant.ingestion.reference import seed_reference, seed_simulated_sources
+
+    sf = make_session_factory(_engine())
+    now = SystemClock().now()
+    with sf() as s, s.begin():
+        seed_reference(s, now)
+        seed_simulated_sources(s, now)
+    print("registro di riferimento e fonti simulate caricati (dati SIMULATED)")
+    return 0
+
+
+def cmd_simulate(args) -> int:
+    from football_quant.ingestion.pipeline import Ingestor
+    from football_quant.ingestion.reference import seed_reference, seed_simulated_sources
+    from football_quant.orchestration.cycle import CycleRunner
+    from football_quant.orchestration.lease import Lease
+    from football_quant.providers.registry import ProviderRegistry
+    from football_quant.providers.simulated import SimFixturesProvider, SimOddsProvider, SimWorld
+
+    settings = get_settings()
+    engine = _engine()
+    sf = make_session_factory(engine)
+    start = datetime.now(UTC).replace(minute=0, second=0, microsecond=0)
+    clock = ManualClock(start)
+    with sf() as s, s.begin():
+        seed_reference(s, clock.now())
+        seed_simulated_sources(s, clock.now())
+    world = SimWorld.build(settings.sim_seed, start)
+    registry = ProviderRegistry()
+    for p in (SimFixturesProvider(world), SimOddsProvider(world)):
+        registry.register(p)
+    lease = Lease(engine, settings.lease_name, ttl_s=settings.lease_ttl_s, commit_margin_s=settings.lease_commit_margin_s)
+
+    def ingestion(ctx):
+        out = []
+        for code in ("SIM_FIXTURES", "SIM_ODDS"):
+            with sf() as s:
+                provider, source = registry.startable(s, code)
+            rep = Ingestor(ctx.transaction, clock, settings, cycle_id=ctx.cycle_id, fencing_token=ctx.token).ingest(provider, source)
+            out.append(rep.__dict__)
+        return out
+
+    runner = CycleRunner(engine, sf, lease, clock, heartbeat_s=settings.lease_heartbeat_s)
+    for i in range(args.cycles):
+        outcome = runner.run({"ingestion": ingestion})
+        print(json.dumps({"cycle": i + 1, "status": outcome.status, "ingestion": outcome.results.get("ingestion"),
+                          "error": outcome.error}, default=str))
+        clock.advance(args.step)
+    return 0
+
+
+def cmd_audit(_args) -> int:
+    from football_quant.lineage.audit import record_audit, run_audit
+
+    sf = make_session_factory(_engine())
+    clock = SystemClock()
+    with sf() as s, s.begin():
+        started = clock.now()
+        rep = run_audit(s)
+        record_audit(s, rep, started, clock.now())
+    print(json.dumps({"ok": rep.ok, "orphans_concrete": rep.orphans_concrete, "orphans_registry": rep.orphans_registry,
+                      "hash_mismatches": rep.hash_mismatches, "future_inputs": rep.future_inputs,
+                      "nature_mismatches": rep.nature_mismatches}))
+    return 0 if rep.ok else 1
+
+
+def cmd_env(_args) -> int:
+    print(json.dumps({"fingerprint": env_fingerprint(), **environment_description()}, indent=2))
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="fq", description="FOOTBALL QUANT (solo informativo, nessuna scommessa)")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+    p = sub.add_parser("db", help="migrazioni del database")
+    p.add_argument("action", choices=["upgrade", "downgrade"])
+    p.set_defaults(fn=cmd_db)
+    sub.add_parser("seed", help="carica registro e fonti simulate").set_defaults(fn=cmd_seed)
+    p = sub.add_parser("simulate", help="esegue cicli di ingestione su dati simulati")
+    p.add_argument("--cycles", type=int, default=3)
+    p.add_argument("--step", type=float, default=60.0, help="secondi simulati tra un ciclo e l'altro")
+    p.set_defaults(fn=cmd_simulate)
+    sub.add_parser("audit", help="audit di integrità della lineage").set_defaults(fn=cmd_audit)
+    sub.add_parser("env", help="impronta dell'ambiente numerico").set_defaults(fn=cmd_env)
+    args = parser.parse_args(argv)
+    return args.fn(args)
+
+
 if __name__ == "__main__":
-    raise SystemExit(main())
+    sys.exit(main())

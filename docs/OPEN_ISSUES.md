@@ -27,10 +27,10 @@ Data: 2026-12-04. Ogni voce indica chi deve decidere e quale fase blocca.
 | OI-14 | **Hosting, backup, conservazione** dei fatti append-only | Costi e prestazioni | Utente | F9 |
 | OI-15 | **Condizioni d'uso** delle fonti e aspetti legali dell'arbitraggio | Conformità | Utente (eventualmente con un legale) | F3 |
 | OI-16 | **Soglie** (freschezza, allineamento, ROI sospetto, isteresi, TTL dei segnali) da calibrare su dati reali | Valori attuali sono ipotesi del prototipo | Misura in F3 | VALIDATED su dati reali |
-| OI-17 | **Versione di PostgreSQL** e servizio CI | Riproducibilità della CI | Proposta in F0 | F0 |
+| OI-17 | **Versione di PostgreSQL** e servizio CI. Proposta F0: PostgreSQL 16 (immagine `postgres:16` nel job CI; in locale 16.15) e Python 3.11–3.13 | Riproducibilità della CI | Utente (approvazione della proposta) | — |
 | OI-18 | **Obiettivo di prestazioni** di AC-F1-10 | Criterio misurabile | Proposta in F0 | F1 |
 | OI-19 | **Solutore lineare** per il motore generale (SciPy o alternativa), tolleranze e comportamento su problemi degeneri | Le puntate sono R2; serve un comportamento definito se il solutore non converge (proposta: nessuna opportunità, controllo UNKNOWN) | Proposta in F1 | F1 |
-| OI-20 | **Valori di TTL e heartbeat** della lease (proposta 60 s / 20 s) e durata massima della fase decisionale | Troppo breve ⇒ cicli interrotti; troppo lungo ⇒ recupero lento | Misura in F0/F1 | F0 |
+| OI-20 | **Valori di TTL e heartbeat** della lease (proposta 60 s / 20 s / margine di commit 5 s, impostazioni `FQ_LEASE_*`) e durata massima della fase decisionale; non ancora misurati su carichi reali | Troppo breve ⇒ cicli interrotti; troppo lungo ⇒ recupero lento | Misura in F0/F1 | F0 |
 | OI-21 | **ε_u** per `unresolved_mass` (proposta 1e-12) e trattamento di modelli senza forma prodotto della coda | Precisione degli intervalli 1X2 | Proposta in F6 | F6 |
 | OI-22 | **Passi di puntata e puntate minime** reali dei bookmaker ADM | Gli arrotondamenti possono annullare il profitto (esempio A5) | Raccolta manuale con fonte | F3 |
 | OI-23 | **Disponibilità operativa dei bookmaker**: unica fonte ammessa è la dichiarazione dell'utente; senza dichiarazione resta UNKNOWN | Ogni segnale reale mostrerà "accessibilità non verificata" finché l'utente non dichiara | Utente | — |
