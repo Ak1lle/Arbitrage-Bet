@@ -4,9 +4,16 @@ Data: 2026-12-04 · Branch: `claude/f0-foundations` · Architettura di riferimen
 
 ## 1. Cosa è stato eseguito e dove
 
-Tutti i risultati qui sotto vengono da **esecuzioni locali** nel container di sviluppo.
-**Il workflow CI (`.github/workflows/ci.yml`) è scritto ma non è ancora stato eseguito su GitHub**:
-AC-F0-01 diventa verificato solo con il primo run verde del workflow.
+Risultati da esecuzioni locali nel container di sviluppo **e** dal primo run del workflow CI su
+GitHub Actions (run 47395295844, commit `d59c14e`, tutti i job `success`):
+
+| Job CI | Esito |
+|---|---|
+| `lint` (ruff, Python 3.12) | success |
+| `sqlite` Python 3.11 / 3.12 / 3.13 | 93 passati, 1 saltato ciascuno; smoke CLI con audit `ok: true` |
+| `postgres` (servizio `postgres:16`, Python 3.12) | 148 passati, 1 saltato; smoke CLI su PostgreSQL con audit `ok: true` |
+
+Esecuzioni locali:
 
 | Esecuzione | Ambiente | Esito |
 |---|---|---|
@@ -27,7 +34,7 @@ Il property test di `as_of` ha eseguito 500 esempi validi per backend (statistic
 
 | Criterio | Test | Stato |
 |---|---|---|
-| AC-F0-01 suite su SQLite e PostgreSQL | intera suite; workflow `ci.yml` (job `sqlite` con Python 3.11–3.13, job `postgres` con `postgres:16`) | Passata in locale su entrambi; **CI non ancora eseguita** |
+| AC-F0-01 suite su SQLite e PostgreSQL | intera suite; workflow `ci.yml` (job `sqlite` con Python 3.11–3.13, job `postgres` con `postgres:16`) | Passato: in locale e in CI (run 47395295844) su entrambi i database |
 | AC-F0-02 migrazioni | `test_ac_f0_02_upgrade_downgrade_roundtrip_and_schema_matches_models` | Passato (entrambi) |
 | AC-F0-03 provenienza | `test_ac_f0_03_*` (introspezione + 5 vincoli) | Passato (entrambi) |
 | AC-F0-04 tempi | `unit/test_time_and_values.py`, `unit/test_usability.py`, `test_ac_f0_04_available_before_fetched_rejected_by_database`, `test_quarantine_clock_skew_and_missing_observed` | Passato |
