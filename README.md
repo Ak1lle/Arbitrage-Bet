@@ -29,6 +29,7 @@ sono in **dry-run**: il testo è registrato nel database ma non inviato.
 ## Documentazione
 
 - [Architettura generale e piano](docs/ARCHITECTURE.md)
+- [Confronto delle fonti dati reali (da approvare)](docs/DATA_SOURCES.md)
 - [Fase 1 — motore di arbitraggio: architettura, file, schema, piano, stato](docs/PHASE1_ARBITRAGE.md)
 - Moduli: [collector](docs/modules/collectors.md) · [mercati](docs/modules/markets.md) ·
   [arbitraggio](docs/modules/arbitrage.md) · [validazione](docs/modules/validation.md) ·
