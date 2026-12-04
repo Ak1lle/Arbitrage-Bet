@@ -1,0 +1,505 @@
+{
+ "_note": "Registro di riferimento: unica autorità per squadre e competizioni. Nuovi alias si aggiungono solo dopo revisione della quarantena.",
+ "competitions": [
+  {
+   "code": "ITA-SA",
+   "name": "Serie A",
+   "country": "IT",
+   "aliases": [
+    "Italy Serie A",
+    "Serie A TIM",
+    "Italian Serie A"
+   ]
+  },
+  {
+   "code": "ENG-PL",
+   "name": "Premier League",
+   "country": "EN",
+   "aliases": [
+    "English Premier League",
+    "EPL",
+    "England Premier League"
+   ]
+  },
+  {
+   "code": "ESP-LL",
+   "name": "LaLiga",
+   "country": "ES",
+   "aliases": [
+    "La Liga",
+    "Spain La Liga",
+    "Primera Division"
+   ]
+  },
+  {
+   "code": "GER-BL",
+   "name": "Bundesliga",
+   "country": "DE",
+   "aliases": [
+    "German Bundesliga",
+    "Germany Bundesliga",
+    "1. Bundesliga"
+   ]
+  },
+  {
+   "code": "FRA-L1",
+   "name": "Ligue 1",
+   "country": "FR",
+   "aliases": [
+    "France Ligue 1",
+    "French Ligue 1"
+   ]
+  },
+  {
+   "code": "NED-ED",
+   "name": "Eredivisie",
+   "country": "NL",
+   "aliases": [
+    "Netherlands Eredivisie",
+    "Dutch Eredivisie"
+   ]
+  },
+  {
+   "code": "POR-PL",
+   "name": "Primeira Liga",
+   "country": "PT",
+   "aliases": [
+    "Liga Portugal",
+    "Portugal Primeira Liga"
+   ]
+  },
+  {
+   "code": "UEFA-CL",
+   "name": "UEFA Champions League",
+   "country": "EU",
+   "aliases": [
+    "Champions League",
+    "UCL"
+   ]
+  }
+ ],
+ "teams": [
+  {
+   "code": "INT",
+   "name": "FC Internazionale Milano",
+   "country": "IT",
+   "aliases": [
+    "Inter",
+    "Inter Milan",
+    "Internazionale"
+   ]
+  },
+  {
+   "code": "MIL",
+   "name": "AC Milan",
+   "country": "IT",
+   "aliases": [
+    "Milan"
+   ]
+  },
+  {
+   "code": "JUV",
+   "name": "Juventus FC",
+   "country": "IT",
+   "aliases": [
+    "Juventus",
+    "Juve"
+   ]
+  },
+  {
+   "code": "NAP",
+   "name": "SSC Napoli",
+   "country": "IT",
+   "aliases": [
+    "Napoli"
+   ]
+  },
+  {
+   "code": "ROM",
+   "name": "AS Roma",
+   "country": "IT",
+   "aliases": [
+    "Roma"
+   ]
+  },
+  {
+   "code": "LAZ",
+   "name": "SS Lazio",
+   "country": "IT",
+   "aliases": [
+    "Lazio"
+   ]
+  },
+  {
+   "code": "ATA",
+   "name": "Atalanta BC",
+   "country": "IT",
+   "aliases": [
+    "Atalanta"
+   ]
+  },
+  {
+   "code": "FIO",
+   "name": "ACF Fiorentina",
+   "country": "IT",
+   "aliases": [
+    "Fiorentina"
+   ]
+  },
+  {
+   "code": "ARS",
+   "name": "Arsenal FC",
+   "country": "EN",
+   "aliases": [
+    "Arsenal"
+   ]
+  },
+  {
+   "code": "CHE",
+   "name": "Chelsea FC",
+   "country": "EN",
+   "aliases": [
+    "Chelsea"
+   ]
+  },
+  {
+   "code": "LIV",
+   "name": "Liverpool FC",
+   "country": "EN",
+   "aliases": [
+    "Liverpool"
+   ]
+  },
+  {
+   "code": "MCI",
+   "name": "Manchester City FC",
+   "country": "EN",
+   "aliases": [
+    "Manchester City",
+    "Man City"
+   ]
+  },
+  {
+   "code": "MUN",
+   "name": "Manchester United FC",
+   "country": "EN",
+   "aliases": [
+    "Manchester United",
+    "Man Utd",
+    "Man United"
+   ]
+  },
+  {
+   "code": "TOT",
+   "name": "Tottenham Hotspur FC",
+   "country": "EN",
+   "aliases": [
+    "Tottenham",
+    "Spurs"
+   ]
+  },
+  {
+   "code": "NEW",
+   "name": "Newcastle United FC",
+   "country": "EN",
+   "aliases": [
+    "Newcastle",
+    "Newcastle Utd"
+   ]
+  },
+  {
+   "code": "AVL",
+   "name": "Aston Villa FC",
+   "country": "EN",
+   "aliases": [
+    "Aston Villa"
+   ]
+  },
+  {
+   "code": "RMA",
+   "name": "Real Madrid CF",
+   "country": "ES",
+   "aliases": [
+    "Real Madrid"
+   ]
+  },
+  {
+   "code": "BAR",
+   "name": "FC Barcelona",
+   "country": "ES",
+   "aliases": [
+    "Barcelona",
+    "Barça"
+   ]
+  },
+  {
+   "code": "ATM",
+   "name": "Club Atlético de Madrid",
+   "country": "ES",
+   "aliases": [
+    "Atlético Madrid",
+    "Atletico Madrid",
+    "Atl. Madrid"
+   ]
+  },
+  {
+   "code": "SEV",
+   "name": "Sevilla FC",
+   "country": "ES",
+   "aliases": [
+    "Sevilla"
+   ]
+  },
+  {
+   "code": "RSO",
+   "name": "Real Sociedad",
+   "country": "ES",
+   "aliases": [
+    "Real Sociedad de Futbol"
+   ]
+  },
+  {
+   "code": "VIL",
+   "name": "Villarreal CF",
+   "country": "ES",
+   "aliases": [
+    "Villarreal"
+   ]
+  },
+  {
+   "code": "BET",
+   "name": "Real Betis Balompié",
+   "country": "ES",
+   "aliases": [
+    "Real Betis",
+    "Betis"
+   ]
+  },
+  {
+   "code": "ATH",
+   "name": "Athletic Club",
+   "country": "ES",
+   "aliases": [
+    "Athletic Bilbao"
+   ]
+  },
+  {
+   "code": "BAY",
+   "name": "FC Bayern München",
+   "country": "DE",
+   "aliases": [
+    "Bayern Munich",
+    "Bayern"
+   ]
+  },
+  {
+   "code": "BVB",
+   "name": "Borussia Dortmund",
+   "country": "DE",
+   "aliases": [
+    "Dortmund",
+    "BVB"
+   ]
+  },
+  {
+   "code": "RBL",
+   "name": "RB Leipzig",
+   "country": "DE",
+   "aliases": [
+    "Leipzig"
+   ]
+  },
+  {
+   "code": "B04",
+   "name": "Bayer 04 Leverkusen",
+   "country": "DE",
+   "aliases": [
+    "Bayer Leverkusen",
+    "Leverkusen"
+   ]
+  },
+  {
+   "code": "SGE",
+   "name": "Eintracht Frankfurt",
+   "country": "DE",
+   "aliases": [
+    "Frankfurt"
+   ]
+  },
+  {
+   "code": "VFB",
+   "name": "VfB Stuttgart",
+   "country": "DE",
+   "aliases": [
+    "Stuttgart"
+   ]
+  },
+  {
+   "code": "WOB",
+   "name": "VfL Wolfsburg",
+   "country": "DE",
+   "aliases": [
+    "Wolfsburg"
+   ]
+  },
+  {
+   "code": "BMG",
+   "name": "Borussia Mönchengladbach",
+   "country": "DE",
+   "aliases": [
+    "Gladbach",
+    "Borussia Monchengladbach",
+    "B. Monchengladbach"
+   ]
+  },
+  {
+   "code": "PSG",
+   "name": "Paris Saint-Germain FC",
+   "country": "FR",
+   "aliases": [
+    "Paris Saint-Germain",
+    "PSG",
+    "Paris SG"
+   ]
+  },
+  {
+   "code": "OM",
+   "name": "Olympique de Marseille",
+   "country": "FR",
+   "aliases": [
+    "Marseille"
+   ]
+  },
+  {
+   "code": "OL",
+   "name": "Olympique Lyonnais",
+   "country": "FR",
+   "aliases": [
+    "Lyon"
+   ]
+  },
+  {
+   "code": "ASM",
+   "name": "AS Monaco FC",
+   "country": "FR",
+   "aliases": [
+    "Monaco"
+   ]
+  },
+  {
+   "code": "LIL",
+   "name": "LOSC Lille",
+   "country": "FR",
+   "aliases": [
+    "Lille"
+   ]
+  },
+  {
+   "code": "NIC",
+   "name": "OGC Nice",
+   "country": "FR",
+   "aliases": [
+    "Nice"
+   ]
+  },
+  {
+   "code": "REN",
+   "name": "Stade Rennais FC",
+   "country": "FR",
+   "aliases": [
+    "Rennes"
+   ]
+  },
+  {
+   "code": "RCL",
+   "name": "RC Lens",
+   "country": "FR",
+   "aliases": [
+    "Lens"
+   ]
+  },
+  {
+   "code": "AJA",
+   "name": "AFC Ajax",
+   "country": "NL",
+   "aliases": [
+    "Ajax",
+    "Ajax Amsterdam"
+   ]
+  },
+  {
+   "code": "PSV",
+   "name": "PSV Eindhoven",
+   "country": "NL",
+   "aliases": [
+    "PSV"
+   ]
+  },
+  {
+   "code": "FEY",
+   "name": "Feyenoord Rotterdam",
+   "country": "NL",
+   "aliases": [
+    "Feyenoord"
+   ]
+  },
+  {
+   "code": "AZ",
+   "name": "AZ Alkmaar",
+   "country": "NL",
+   "aliases": [
+    "AZ"
+   ]
+  },
+  {
+   "code": "TWE",
+   "name": "FC Twente",
+   "country": "NL",
+   "aliases": [
+    "Twente"
+   ]
+  },
+  {
+   "code": "UTR",
+   "name": "FC Utrecht",
+   "country": "NL",
+   "aliases": [
+    "Utrecht"
+   ]
+  },
+  {
+   "code": "BEN",
+   "name": "SL Benfica",
+   "country": "PT",
+   "aliases": [
+    "Benfica"
+   ]
+  },
+  {
+   "code": "POR",
+   "name": "FC Porto",
+   "country": "PT",
+   "aliases": [
+    "Porto"
+   ]
+  },
+  {
+   "code": "SCP",
+   "name": "Sporting CP",
+   "country": "PT",
+   "aliases": [
+    "Sporting Lisbon",
+    "Sporting"
+   ]
+  },
+  {
+   "code": "BRA",
+   "name": "SC Braga",
+   "country": "PT",
+   "aliases": [
+    "Braga",
+    "Sporting Braga"
+   ]
+  }
+ ]
+}
