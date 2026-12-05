@@ -1,6 +1,6 @@
 # FOOTBALL QUANT — Verbale finale di accettazione F1
 
-Data: 2026-12-05 · Fase: F1 (arbitraggi 1X2 teorici) · Contesto: **SIMULATION**
+Data: 2026-12-05 (rev. 1; rev. 2 in §9) · Fase: F1 (arbitraggi 1X2 teorici) · Contesto: **SIMULATION**
 
 Questo verbale chiude la verifica della fase F1 e prepara il rilascio.
 Non contiene modifiche al motore, ai payoff, alle commissioni, agli arrotondamenti, alle classificazioni o alle soglie.
@@ -287,7 +287,7 @@ Non sono stati:
 
 ---
 
-## Stato
+## Stato della revisione 1 (storico)
 
 **REQUIRES_USER_DECISION**
 
@@ -298,3 +298,127 @@ Prima del rilascio servono tre decisioni esplicite dell'utente:
 3. l'eventuale completamento di TRACEABILITY (D-2).
 
 Nessun merge o altra operazione definitiva sarà eseguita senza approvazione.
+
+---
+
+## 9. Revisione 2 — chiusura (2026-12-05)
+
+Operazioni autorizzate dall'utente: risoluzione di D-1 e D-2, verifiche finali, preparazione del tag `f1.0.0` sul commit definitivo, senza pubblicazione e senza merge.
+Il testo delle sezioni 1–8 è conservato come revisione 1.
+
+### 9.1 D-2 — risolta
+
+`TRACEABILITY.md` v0.2.3 aggiunge tre righe nuove, che collegano ogni criterio solo a test già esistenti:
+
+| Riga | Criterio | Test già esistenti |
+|---|---|---|
+| RQ-51 | AC-F1-08 | `unit/test_opportunity_key.py` (2 test) |
+| RQ-52 | AC-F1-18 | righe 5, 8–10, 11, 13, 14, 16, 17 della matrice F1_PLAN §4 (dettaglio sotto) |
+| RQ-53 | AC-F1-22 | `unit/test_examples_f1.py` (23 casi) |
+
+Per RQ-52:
+- **Test con DB**, su SQLite e PostgreSQL tramite la fixture `db`: `test_solver_failure`, `test_margins`, `test_capacity`, `test_leg_unavailable`, `test_concurrent_quote_change`, `test_postponed`.
+- **Test puri**, che il piano marca senza DB: `test_n_outcomes_abstract_scenarios`, `test_fee_bases`.
+
+Nessun requisito, test o stato precedente è stato modificato e non è stato aggiunto nessun test.
+
+Verifica locale (Python 3.13, SQLite e PostgreSQL 16): gli 83 casi di questi file passano tutti, 0 falliti.
+Per ogni file con DB il numero di casi SQLite è uguale a quello PostgreSQL:
+
+| File | SQLite | PostgreSQL |
+|---|---|---|
+| `test_solver_failure` | 7 | 7 |
+| `test_margins` | 5 | 5 |
+| `test_capacity` | 5 | 5 |
+| `test_leg_unavailable` | 5 | 5 |
+| `test_concurrent_quote_change` | 1 | 1 |
+| `test_postponed` | 3 | 3 |
+
+### 9.2 D-1 — testa del branch e commit definitivo
+
+- **Testa verificata** prima di questa revisione: `6d3ad8a`, allineata a `origin/claude/f1-arbitrage`.
+- **Commit definitivo:** il commit che introduce questa revisione 2 del verbale e TRACEABILITY v0.2.3. Contiene:
+  - F1_REPORT aggiornato (§9.6);
+  - F1_FINAL_ACCEPTANCE;
+  - TRACEABILITY completata.
+- **Hash:** un documento non può contenere l'hash del commit che lo introduce, quindi l'hash è riportato nel riepilogo di consegna.
+- **Dal commit revisionato `0a7c34d` al commit definitivo cambiano solo:**
+  - `docs/F1_REPORT.md`;
+  - `docs/F1_FINAL_ACCEPTANCE.md`;
+  - `docs/TRACEABILITY.md`.
+- **Non sono modificati** `src/`, `tests/`, `.github/` e `pyproject.toml`.
+
+### 9.3 Nuova evidenza: superamento del budget in CI sul codice di F1 (BLOCCANTE)
+
+La run CI `47522486361` sul commit `6d3ad8a`, che contiene solo documentazione e ha codice identico a `0a7c34d`, è **fallita**.
+
+**Esito per job**
+
+| Job | Esito | Dettaglio |
+|---|---|---|
+| `lint` | success | — |
+| `sqlite` 3.11 / 3.12 / 3.13 | success | 942 passati, 1 saltato; R1 692 ricostruite, 0 differenze; audit `ok: true` |
+| `postgres` | **failure** | 1 fallito, 1116 passati, 1 saltato |
+| `determinism` | skipped | dipende dal job `postgres` |
+
+**Test fallito**
+
+- Test: `performance/test_decision_budget.py::test_decision_phase_performance[postgresql]`, mondo di riferimento.
+- Errore: `DECISION_BUDGET_EXCEEDED: 10.003 s > 10 s`.
+- La fase decisionale ha superato il budget vincolante di ADR-032 di 3 ms e il ciclo è stato registrato FAILED, come previsto da ADR-032.
+- Il controllo delle prestazioni del job ha poi segnalato `nessuna misura PostgreSQL`.
+
+**Velocità del runner** rispetto alla run verde `47518834819`, sugli stessi test:
+
+| Misura | Run verde `47518834819` | Run `47522486361` |
+|---|---|---|
+| Durata della suite `postgres` | 493 s | 740 s |
+| PostgreSQL, ruleset misti: massimo | 3,71 s | 6,22 s |
+| SQLite 3.12 nel job `postgres`, riferimento: massimo | 5,53 s | 8,05 s (NEAR_BUDGET) |
+
+**Lettura**
+- Il codice non è cambiato: la differenza nasce dalla velocità del runner (P7).
+- Il margine di circa 2 s dichiarato in §3.4 non basta su un runner standard lento.
+- Su un runner di questo tipo, il profilo di riferimento può superare il budget di 10 s su PostgreSQL.
+- Il meccanismo di sicurezza di ADR-032 ha funzionato: il ciclo fallisce senza scrivere decisioni parziali.
+- Il criterio AC-F1-10 (budget sul profilo di riferimento) **non è però garantito su ogni runner CI**.
+
+Non ho rieseguito la CI per ottenere un esito verde: il superamento è un'evidenza da valutare, non un errore da nascondere.
+Il codice, le soglie e il budget non sono stati modificati, come da istruzione.
+
+### 9.4 Tag
+
+- **Tag preesistente:** il repository locale della sessione contiene già un tag annotato `f1.0.0` sul commit `0a7c34d`.
+  - L'ho creato nella revisione 1 come preparazione.
+  - Non è pubblicato: `origin` non ha tag.
+- **Tag non preparato:** l'istruzione vieta di spostare o sovrascrivere tag esistenti, quindi `f1.0.0` **non è stato preparato sul commit definitivo**.
+- **Per farlo serve un'autorizzazione esplicita** a rimuovere il tag locale non pubblicato:
+
+  ```
+  git tag -d f1.0.0
+  git tag -a f1.0.0 <commit definitivo> -m "F1 verificata in SIMULATION (ADR-033 inclusa)"
+  ```
+
+- Anche con questa autorizzazione, il tag andrebbe preparato solo dopo una CI verde sul commit definitivo e dopo una decisione su §9.3.
+
+### 9.5 Decisioni richieste all'utente
+
+1. **Esito di §9.3**, una tra:
+   - accettare il superamento come variabilità del runner (P7) e richiedere una nuova run CI verde sul commit definitivo;
+   - autorizzare un intervento sulle prestazioni della fase decisionale;
+   - decidere un margine o un runner dedicato per la misura.
+   - ADR-032 e le soglie restano invariati fino a una decisione.
+2. **Tag:** autorizzare la rimozione del tag locale `f1.0.0` su `0a7c34d`, mai pubblicato, e la sua ricreazione sul commit definitivo.
+
+---
+
+## Stato finale (revisione 2)
+
+**BLOCKED**
+
+Cause:
+- **(a)** la CI sul codice di F1 non è verde in modo stabile: il budget di 10 s è stato superato su PostgreSQL nella run `47522486361` (§9.3);
+- **(b)** il tag `f1.0.0` esiste già localmente su `0a7c34d` e non può essere spostato senza autorizzazione (§9.4).
+
+D-1 e D-2 sono risolte.
+Nessun tag pubblicato, nessun merge, nessuna modifica a codice, test, CI o soglie; F2 non è stata avviata.

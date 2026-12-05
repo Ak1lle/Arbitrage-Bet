@@ -1,6 +1,8 @@
-# Matrice requisiti → moduli → test — v0.2.2
+# Matrice requisiti → moduli → test — v0.2.3
 
-Data: 2026-12-05 (v0.2.1 del 2026-12-04, aggiornata a fine F0). v0.2.2: righe F1 aggiornate ai test
+Data: 2026-12-05 (v0.2.1 del 2026-12-04, aggiornata a fine F0). v0.2.3 (chiusura F1, D-2 di
+F1_FINAL_ACCEPTANCE): nuove righe RQ-51…RQ-53 che collegano AC-F1-08, AC-F1-18 e AC-F1-22 ai test
+già esistenti e verificati; nessun test, requisito o stato precedente modificato. v0.2.2: righe F1 aggiornate ai test
 reali dopo l'implementazione di F1 e la chiusura tecnica; nuove righe RQ-42…RQ-50 per i requisiti
 introdotti dal piano F1 rev. 3 e da ADR-033. I requisiti esistenti non sono stati riformulati.
 
@@ -72,6 +74,9 @@ Origine: **R** = regola dell'utente, **C** = correzione della revisione v0.2 (C1
 | RQ-48 | Soglie versionate, nella lineage, `UNCALIBRATED_HYPOTHESIS` | ADR-031 | arbitrage/config, phase | `integration/test_threshold_lineage.py` | AC-F1-26 | F1 verificato in CI |
 | RQ-49 | Budget di 10 s, atomicità, prestazioni sul profilo di riferimento e controllo di regressione | ADR-032 | arbitrage/phase | `performance/test_decision_budget.py` (riferimento e ruleset misti), `performance/test_perf_gate.py`, `tests/performance/perf_gate.py` in CI | AC-F1-10, AC-F1-27 | F1 verificato in CI |
 | RQ-50 | Capitale massimo `K̂ ≤ T`; passo e minimo senza default; `K_top` per ruleset | ADR-022, ADR-024, ADR-029, ADR-033 | arbitrage/rounding, pool | `property/test_capital_cap.py`, `scenario/test_capital_cap.py`, `scenario/test_unknown_step.py`, `scenario/test_unknown_min_stake.py`, `contract/test_sim_profiles.py`, `architecture/test_no_capacity_defaults.py`, `property/test_validated_requirements.py`, `property/test_k_top_scope.py` | AC-F1-16, AC-F1-28, AC-F1-29 | F1 verificato in CI |
+| RQ-51 | `opportunity_key` e `inputs_hash` deterministici: indipendenti dall'ordine delle gambe e identici tra processi | F1 rev. 3 (matrice riga 29) | arbitrage/opportunities, lineage/decisions | `unit/test_opportunity_key.py::test_key_independent_of_leg_order`, `::test_keys_identical_across_processes` (sottoprocesso separato); a livello di fase anche RQ-43 (digest tra backend e versioni di Python) | AC-F1-08 | F1 verificato in CI |
+| RQ-52 | Casi richiesti nella revisione del piano (matrice F1_PLAN §4, righe 5, 8–10, 11, 13, 14, 16, 17) passano su SQLite e su PostgreSQL | F1 rev. 3 (§4, §5) | arbitrage, db | Con DB, eseguiti su entrambi i backend tramite la fixture `db`: `scenario/test_solver_failure.py` (r. 8), `scenario/test_margins.py` (r. 9–10, quote identiche incluse), `scenario/test_capacity.py` (r. 13), `scenario/test_leg_unavailable.py` (r. 14), `integration/test_concurrent_quote_change.py` (r. 16), `scenario/test_postponed.py` (r. 17). Puri, senza DB (colonna DB "—" nel piano), eseguiti in tutti i job: `property/test_general_engine.py::test_n_outcomes_abstract_scenarios` (r. 5), `unit/test_fee_bases.py` (r. 11) | AC-F1-18 | F1 verificato in CI |
+| RQ-53 | Esempi E1–E11 ed E7u riprodotti esattamente con i valori razionali di F1_PLAN §2 (rev. 3) | F1 rev. 3 (§2; matrice riga 1) | arbitrage/simple, general, model, rounding, evaluate | `unit/test_examples_f1.py`: un test per E1…E11 ed E7u, `test_final_check_rev3_chosen_within_T` (parametrizzato), `test_a1_to_a4_appendix` | AC-F1-22 | F1 verificato in CI |
 
 ## Copertura delle correzioni
 
@@ -93,4 +98,4 @@ Origine: **R** = regola dell'utente, **C** = correzione della revisione v0.2 (C1
 | K6 Confine F0/F2 | RQ-22, 23 |
 | K7 Bookmaker PLAYABLE | RQ-40 |
 | K8 Decisioni operative | RQ-23, 41 |
-| Piano F1 rev. 3 e ADR-028…033 | RQ-42 … RQ-50 |
+| Piano F1 rev. 3 e ADR-028…033 | RQ-42 … RQ-53 |
