@@ -423,4 +423,34 @@ ruleset completo diverso. Limite teorico con 2 ruleset: 2 × (27 + 9) = 72 combi
 | R1 da CLI (`fq arb --cycles 2 --verify`) | SQLite e PostgreSQL: 837 valutazioni ricostruite, **0 differenze** |
 | Audit (`fq audit`) | `ok: true` su entrambi, zero anomalie |
 | CLI, vecchio e nuovo `pool.py` sullo stesso mondo | risultati identici (298 + 539 valutazioni). I totali della CLI variano tra esecuzioni (738, 667, 725, 837) perché il mondo dipende dall'ora di avvio, non dal codice |
-| CI | §9.6 |
+| CI, run `47518834819` sul commit `0a7c34d` | tutti i job verdi (§9.6) |
+
+### 9.6 CI
+
+Run `47518834819` sul commit `0a7c34d`: **tutti i job verdi**.
+
+| Job | Esito |
+|---|---|
+| `lint` | success |
+| `sqlite` 3.11 / 3.12 / 3.13 | success: 942 passati, 1 saltato ciascuno; smoke CLI con 837 valutazioni, 0 differenze R1, audit ok |
+| `postgres` (3.12) | success: 1.117 passati, 1 saltato; smoke CLI su PostgreSQL con 837 valutazioni, 0 differenze R1, audit ok |
+| `determinism` | success: `rich` = `dccd82154d9d…ad66c` (278) e `rich_mixed_rulesets` = `f80f1d03508a…a5fe8c` (254), ciascuno identico su 3.11, 3.12, 3.13 × SQLite e PostgreSQL |
+
+Prestazioni in CI (massimo ≤ 10 s in tutti i casi):
+
+| Backend/Python | Mondo, K_top | Mediana | Massimo | Esito del controllo |
+|---|---|---|---|---|
+| postgresql/3.12 | riferimento, per ruleset | 6,57 s | 7,99 s | OK (+5% sul riferimento 7,63 s; 80% del budget) |
+| postgresql/3.12 | ruleset misti, per ruleset | 3,29 s | 3,71 s | OK |
+| postgresql/3.12 | ruleset misti, precedente | 2,18 s | 2,36 s | OK |
+| sqlite/3.11 | riferimento, per ruleset | 6,60 s | 7,29 s | **REGRESSION** (+35%), valutazioni pure 3,81 s contro circa 2 s negli altri job |
+| sqlite/3.11 | ruleset misti, per ruleset / precedente | 3,65 / 2,36 s | 4,36 / 2,48 s | OK |
+| sqlite/3.12 (due job) | riferimento, per ruleset | 4,23–5,09 s | 4,81–5,53 s | OK |
+| sqlite/3.12 (due job) | ruleset misti, per ruleset / precedente | 2,44–2,96 / 1,60–1,83 s | 3,12–3,35 / 1,77–1,94 s | OK |
+| sqlite/3.13 | riferimento, per ruleset | 4,30 s | 4,57 s | OK (−21%) |
+| sqlite/3.13 | ruleset misti, per ruleset / precedente | 2,61 / 1,57 s | 3,13 / 1,59 s | OK |
+
+Lettura:
+- sul mondo di riferimento il codice di selezione è equivalente al precedente (stesse combinazioni, stesso digest): le variazioni di tempo sono del runner;
+- l'avviso su sqlite/3.11 si ripete come nella run precedente e nasce dalle valutazioni pure, con codice motore invariato: runner più lento (P7);
+- PostgreSQL resta il punto più vicino al limite: 7,99 s, appena sotto la soglia di avviso di 8 s, con la scrittura come voce principale. Il budget di 10 s non è mai superato; il margine è di circa 2 s.
