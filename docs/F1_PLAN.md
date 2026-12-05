@@ -1,7 +1,12 @@
 # F1 — Piano e decisioni matematiche (rev. 3)
 
 Data: 2026-12-04 · Base: F0 approvata · Architettura v0.2.1 + ADR rev. 0.2.3.
-**Stato: piano rivisto in attesa di approvazione esplicita. Nessun codice F1 è stato scritto.**
+
+**Stato attuale (2026-12-05)**: piano **approvato** e **implementato** sul branch `claude/f1-arbitrage`;
+F1 in revisione finale ([F1_REPORT.md](F1_REPORT.md)). Unica modifica successiva all'approvazione:
+`K_top` per ruleset (ADR-033), registrata nella §10 senza riscrivere il testo approvato.
+*Stato alla data della rev. 3 (storico)*: piano rivisto in attesa di approvazione esplicita; nessun
+codice F1 scritto.
 
 Perimetro: arbitraggio 1X2 (tempo regolamentare) in **contesto SIMULATION**, con risultati teorici
 in unità teoriche. F1 non comprende:
@@ -411,6 +416,7 @@ equivalenza venga dedotta.
   - evento non pre-partita.
 - Le quote sospese, obsolete o non allineate restano nel pool: diventano THEORETICAL / `CHECK_FAILED`, oppure EXPIRED se c'è un'istanza aperta.
 - **Selezione dichiarata, non silenziosa**: per (selezione, lato) si prendono le migliori `K_top = 3` quote per quota effettiva, con pareggi risolti da (codice bookmaker, `fact_uid`). Il numero di quote escluse da `K_top` è salvato nella valutazione (`candidates_excluded_by_k_top`). Effetto possibile: solo un'opportunità persa, mai una falsa opportunità.
+  *[2026-12-05: sostituito da ADR-033 — `K_top` applicato separatamente in un pool per ogni ruleset completo; vedi §10.]*
 
 **M10 Classificazione e istanze.**
 - §1.12.
@@ -591,7 +597,8 @@ La migrazione includerà anche la nuova colonna di natura dei bookmaker. Fine la
 |---|---|---|---|
 | P1 | Testi da allineare: ARCHITECTURE §3.3.3 (solutore in virgola mobile); §3.3.4 (passo ignoto 0,01 + WARN; nessun limite `K̂ ≤ T`); Appendice A5 (+0,50 con K = 102); PLAN.md AC-F1-16 (A5 +0,50; passo ignoto ⇒ WARN); DATA_MODEL §6 (schema v0.2.1) | Incoerenza documentale; questo piano (rev. 3) e gli ADR rev. 0.2.3 prevalgono | Non modificati in questa revisione (istruzione: solo F1_PLAN.md e ADR.md); allineamento all'inizio di F1, se approvato |
 | P2 | L'arrotondamento esplora l'intorno a reticolo (≤ 8 candidati), non tutta la griglia | Possibili opportunità perse; mai sovrastimate | Eventuale ricerca globale da valutare dopo F1 |
-| P3 | `K_top = 3` limita le combinazioni esplorate | Possibili opportunità perse (conteggio salvato); mai false | Da rivedere con dati reali (F3) |
+| P3 | `K_top = 3` limita le combinazioni esplorate | Possibili opportunità perse (conteggio salvato); mai false | Da rivedere con dati reali (F3). *2026-12-05: la perdita dovuta a ruleset diversi è eliminata da ADR-033; resta il limite di 3 quote per (selezione, lato) in ciascun pool* |
+| P1 (stato) | Allineamento dei testi | — | *2026-12-05: chiuso (ARCHITECTURE, PLAN, DATA_MODEL v0.2.2)* |
 | P4 | Soglie M11 e M12 non calibrate | Classi simulate non indicative della realtà | F3 (OI-16) |
 | P5 | Ruleset, commissioni, passi, minimi e limiti reali sconosciuti | Nessuna opportunità reale può essere VALIDATED | F3 (OI-03, OI-04, OI-22) |
 | P6 | Live disabilitato | Solo pre-partita | OI-07 |
@@ -615,8 +622,20 @@ La migrazione includerà anche la nuova colonna di natura dei bookmaker. Fine la
 | §6 | CHECK `capital_units <= total_stake_target` su `arb_evaluation` |
 | §7 | P1 esteso ai testi da allineare |
 
-## 9. Conferma
+## 9. Conferma (alla data della rev. 3)
 
 Nessun codice F1 è stato scritto. Gli esempi numerici sono stati verificati con uno script temporaneo
 nello scratchpad della sessione, esterno al repository e non parte dell'applicazione. Nessun modulo
 applicativo è stato modificato.
+
+---
+
+## 10. Revisioni successive all'approvazione
+
+Il testo delle sezioni 0–9 è quello approvato (rev. 3) ed è conservato; le modifiche successive sono
+registrate qui e negli ADR.
+
+| Data | Modifica | Riferimento | Effetto |
+|---|---|---|---|
+| 2026-12-05 | Implementazione completata; P1 chiuso (documenti allineati) | F1_REPORT §1–§8 | Nessuna decisione cambiata |
+| 2026-12-05 | `K_top` per ruleset: un pool per ogni ruleset completo (con le quote a ruleset ignoto), `K_top = 3` per (selezione, lato) in ciascun pool, combinazioni solo dentro un pool | ADR-033; F1_REPORT §8.2, §9 | Sostituisce la regola di M9; payoff, commissioni, netto e classificazione invariati; con ruleset unico risultato identico |

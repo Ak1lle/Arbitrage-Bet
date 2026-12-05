@@ -15,7 +15,7 @@ from sqlalchemy import select
 from football_quant.core.canonical import canonical_hash
 from football_quant.core.enums import QuoteAvailability, Side
 from football_quant.db.models import ArbEvaluation
-from tests.f1_db_helpers import T0, new_event, prof, quote, run, setup_world
+from tests.f1_db_helpers import T0, new_event, prof, quote, run, set_ruleset, setup_world
 
 RICH_PROFILES = [
     prof("SIM_A", step="0.01"), prof("SIM_B", step="0.5", min_stake="2"), prof("SIM_C"), prof("SIM_D", step="0.1"),
@@ -46,11 +46,21 @@ def _quotes(s, fw, ev, r: random.Random, at, poison_at=None, poison_odds="50.00"
                 quote(s, fw, ev, p.code, sel, poison_odds, available_at=poison_at)
 
 
-def build_rich(db, seed: int = 7, *, events: int = 4, poison: str | None = None) -> None:
-    """`poison`: quota delle versioni future inserite accanto a ogni quota (None = nessuna)."""
+#: Variante a ruleset misti (ADR-033): due ruleset completi diversi e uno incompleto (dati di test).
+MIXED_RULESETS = {"SIM_B": {"code": "SIM_RS_ALT", "postponement_deadline_hours": 72},
+                  "SIM_D": {"code": "SIM_RS_ALT", "postponement_deadline_hours": 72},
+                  "SIM_F": {"abandonment_rule": None}}
+
+
+def build_rich(db, seed: int = 7, *, events: int = 4, poison: str | None = None, mixed_rulesets: bool = False) -> None:
+    """`poison`: quota delle versioni future inserite accanto a ogni quota (None = nessuna).
+    `mixed_rulesets`: SIM_B e SIM_D con un ruleset completo diverso, SIM_F con ruleset incompleto."""
     r = random.Random(seed)
     with db.sf() as s, s.begin():
         fw = setup_world(s, RICH_PROFILES)
+        if mixed_rulesets:
+            for code, overrides in MIXED_RULESETS.items():
+                set_ruleset(s, fw, code, **overrides)
         evs = [new_event(s, fw, f"E{i}", home=2 * (i % 2), away=2 * (i % 2) + 1) for i in range(events)]
         for ev in evs:
             _quotes(s, fw, ev, r, T0, POISON_AT if poison else None, poison)

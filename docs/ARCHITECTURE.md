@@ -1,10 +1,11 @@
 # FOOTBALL QUANT — Architettura tecnica e piano di sviluppo
 
-Versione: **0.2.2** · Data: 2026-12-05 · Sostituisce: v0.2.1
+Versione: **0.2.3** · Data: 2026-12-05 · Sostituisce: v0.2.2
 
 > v0.2.2 è un **allineamento documentale**: riporta nel testo le decisioni già accettate in
 > [F1_PLAN.md](F1_PLAN.md) rev. 3 e negli ADR rev. 0.2.3–0.2.4 (ADR-022, 024, 028–032) e descrive il
 > comportamento implementato in F1. Non introduce nuove decisioni architetturali (§12.1).
+> v0.2.3 recepisce ADR-033 (`K_top` per ruleset), approvato dall'utente il 2026-12-05 (§3.3.6-bis, §12.0).
 
 > Il sistema analizza, stima e segnala. **Non** piazza scommesse, **non** si collega a conti di
 > gioco, **non** gestisce denaro. Ogni importo mostrato è espresso in **unità teoriche**.
@@ -475,13 +476,17 @@ fonte e della copia), `ALIGNMENT` (massima distanza tra gli `observed_at` delle 
 combinazioni si escludono: bookmaker non PLAYABLE o UNAVAILABLE, natura diversa da SIMULATED, LAY su
 bookmaker non exchange, mercati disabilitati, eventi non pre-partita (le istanze aperte sono
 rivalutate a parte). Le combinazioni con ruleset **completi e diversi** non sono formate; un ruleset
-assente o incompleto non è escluso a monte e produce `RULESET = UNKNOWN`. Per ogni (selezione, lato)
-si tengono le migliori `K_top = 3` quote dell'intero pool dell'evento ordinate per **quota effettiva**
+assente o incompleto non è escluso a monte e produce `RULESET = UNKNOWN`. **Pool per ruleset**
+(ADR-033): un pool distinto per ogni ruleset completo dell'evento, con le quote di quel ruleset e quelle
+con ruleset assente o incompleto (un solo pool se nessun ruleset è completo); le combinazioni si
+formano solo dentro un pool e una combinazione presente in più pool è valutata una volta. In ogni pool,
+per ogni (selezione, lato), si tengono le migliori `K_top = 3` quote ordinate per **quota effettiva**
 (BACK `1 + (o − 1)(1 − c)`, più alta è migliore; LAY `1 + (o − 1)/(1 − c)`, più bassa è migliore;
 quota nominale se la commissione è ignota o non è sulla vincita), pareggi per (codice bookmaker,
 `fact_uid`). La quota effettiva serve **solo all'ordinamento**: payoff e profitto netto sono sempre
 calcolati dalla quota nominale e dalla fee schedule (§3.3.3). Il numero di quote escluse da `K_top`
-è salvato in `candidates_excluded_by_k_top`. Strutture ammesse: solo S-A e S-B (ADR-030); ogni altra
+è salvato in `candidates_excluded_by_k_top` (conteggio del pool che ha prodotto la combinazione).
+Con ruleset unico il risultato coincide con la regola precedente (K_top sull'intero pool). Strutture ammesse: solo S-A e S-B (ADR-030); ogni altra
 è rifiutata con errore esplicito.
 
 **3.3.7 Linguaggio e rischi residui**: ogni opportunità mostra "teorico" e l'elenco dei rischi
@@ -657,7 +662,7 @@ Engine e CLV → **F8** News → **F9** produzione PostgreSQL → **F10** ML.
 
 ## 10. Decisioni
 
-- Registro: [ADR.md](ADR.md) (ADR-001 … ADR-032). ADR-026 e ADR-027 sono **proposte**.
+- Registro: [ADR.md](ADR.md) (ADR-001 … ADR-033). ADR-026 e ADR-027 sono **proposte**.
 - Criticità aperte: [OPEN_ISSUES.md](OPEN_ISSUES.md).
 
 ## 11. Divario tra prototipo (PR #1) e v0.2.1
@@ -683,6 +688,10 @@ Engine e CLV → **F8** News → **F9** produzione PostgreSQL → **F10** ML.
 | Mercati | Tutti attivi | 1X2 attivo; gli altri disattivati fino alla validazione (ADR-004) |
 
 ## 12. Modifiche
+
+### 12.0-bis v0.2.2 → v0.2.3
+1. §3.3.6-bis: `K_top` applicato in un pool per ogni ruleset completo (ADR-033, decisione dell'utente
+   del 2026-12-05). Payoff, commissioni, netto e classificazione invariati.
 
 ### 12.0 v0.2.1 → v0.2.2 (allineamento documentale, nessuna nuova decisione)
 1. §0: stato aggiornato (F0 approvata, F1 implementata e in revisione).

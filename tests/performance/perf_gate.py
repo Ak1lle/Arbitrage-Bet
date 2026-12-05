@@ -7,6 +7,8 @@ con `perf_baseline.json`. Per ogni (backend, Python):
 - REGRESSION   se il massimo supera `regression_ratio` × massimo di riferimento (+20%) ⇒ avviso;
 - OK altrimenti.
 Una misura PostgreSQL assente è un errore: la regressione su PostgreSQL deve essere sempre visibile.
+Le varianti con `profile` diverso da "reference" (ruleset misti, ADR-033) sono mostrate con il proprio nome e
+controllate solo rispetto al budget.
 
 Uscita: tabella Markdown (stdout e, in CI, `$GITHUB_STEP_SUMMARY`) e annotazioni `::warning::` / `::error::`.
 Codice di uscita 1 solo per OVER_BUDGET o misura PostgreSQL assente.
@@ -37,6 +39,9 @@ def assess(rows: list[dict], baseline: dict) -> tuple[list[dict], list[tuple[str
     out, notes, failed = [], [], False
     for r in sorted(rows, key=lambda r: (r["backend"], r["python"])):
         key = f'{r["backend"]}/{".".join(r["python"].split(".")[:2])}'
+        profile = r.get("profile", "reference")
+        if profile != "reference":  # varianti di confronto (ADR-033): solo il budget, nessun riferimento storico
+            key += f' [{profile}, {r.get("k_top", "?")}]'
         ref = baseline["entries"].get(key)
         mx = r["max_s"]
         delta = None if ref is None else (mx / ref["max_s"] - 1)
@@ -57,7 +62,7 @@ def assess(rows: list[dict], baseline: dict) -> tuple[list[dict], list[tuple[str
         out.append({"key": key, "median_s": r["median_s"], "max_s": mx,
                     "ref_max_s": None if ref is None else ref["max_s"], "delta": delta,
                     "budget_used": mx / budget, "breakdown": r.get("breakdown_median_s"), "status": status})
-    if not any(o["key"].startswith("postgresql/") for o in out):
+    if not any(o["key"].startswith("postgresql/") and "[" not in o["key"] for o in out):
         failed = True
         notes.append(("error", "nessuna misura PostgreSQL: il controllo di regressione non è verificabile"))
     return out, notes, failed

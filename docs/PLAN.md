@@ -10,6 +10,8 @@ agli ADR accettati, senza nuove decisioni.
   con l'approvazione finale dell'utente.
 - **F2 e successive**: non iniziate.
 
+Decisione successiva all'approvazione del piano F1: `K_top` per ruleset (ADR-033, 2026-12-05).
+
 Ogni fase parte solo dopo l'approvazione esplicita dell'utente. Ogni fase si chiude quando **tutti** i
 suoi criteri di accettazione sono verificati da test eseguiti in CI (report allegato).
 

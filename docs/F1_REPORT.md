@@ -338,6 +338,89 @@ scrittura pesa circa il 64% della mediana.
 
 | # | Punto | Stato |
 |---|---|---|
-| K1 | `K_top` globale perde opportunità con ruleset misti (§8.2) | Decisione dell'utente; nessuna modifica fatta |
-| D1 | ADR-028 "non ancora verificato", intestazione di F1_PLAN, righe F1 di TRACEABILITY | Non toccati senza istruzione |
+| K1 | `K_top` globale perde opportunità con ruleset misti (§8.2) | **Chiuso**: K_top per ruleset approvato e implementato (ADR-033, §9) |
+| D1 | ADR-028 "non ancora verificato", intestazione di F1_PLAN, righe F1 di TRACEABILITY | **Chiuso** (§9.3) |
 | P2–P8 | Invariati (F1_PLAN §7) | Aperti |
+
+---
+
+## 9. K_top per ruleset e chiusura della documentazione (2026-12-05)
+
+Decisione dell'utente: `K_top` separato per ruleset completo, registrata come **ADR-033**. Nessun'altra
+decisione modificata; payoff, commissioni, profitto netto e classificazione invariati. Nessun
+bookmaker reale, API o credenziale; F2 non iniziata.
+
+### 9.1 Implementazione
+
+`arbitrage/pool.py`:
+- `ruleset_pools`: un pool per ogni ruleset completo dell'evento, con le quote di quel ruleset più quelle con ruleset assente o incompleto; un solo pool se nessun ruleset è completo;
+- `K_top = 3` per (selezione, lato) dentro ogni pool, con lo stesso ordinamento per quota effettiva;
+- combinazioni S-A e S-B solo dentro un pool; una combinazione presente in più pool (solo gambe a ruleset ignoto) è tenuta una volta, dal primo pool in ordine canonico;
+- `candidates_excluded_by_k_top` è il conteggio del pool che ha prodotto la combinazione.
+
+Il ruleset assente o incompleto continua a dare `RULESET = UNKNOWN` (mai VALIDATED): il controllo in
+`evaluate.py` non è cambiato. L'algoritmo precedente è conservato solo nei test
+(`tests/k_top_legacy.py`) come termine di confronto.
+
+### 9.2 Test e risultati prima/dopo
+
+| Test | Cosa dimostra |
+|---|---|
+| `property/test_k_top_scope.py` | produzione ≡ riferimento indipendente per ruleset; ogni combinazione del comportamento precedente resta prodotta; opportunità recuperate; nessun VALIDATED/SUSPICIOUS con ruleset ignoto o non identico; con soli ruleset ignoti un unico pool, sempre THEORETICAL |
+| `property/test_no_mixed_rulesets.py` | property (200 + 300 esempi, ora anche con exchange e LAY): mai due ruleset completi diversi in una combinazione; nessun duplicato |
+| `integration/test_cross_backend_determinism.py` | scenario ricco a ruleset misti (2 ruleset completi + 1 incompleto) su SQLite e PostgreSQL: digest identico, R1 byte per byte di ogni valutazione, mai ruleset completi diversi, mai VALIDATED/SUSPICIOUS con ruleset ignoto |
+| `scenario/test_ruleset_unknown.py` (esistente) | ruleset assente, incompleto o con differenza minima ⇒ `RULESET = UNKNOWN`, mai VALIDATED, su entrambi i database |
+| `performance/test_decision_budget.py` | benchmark sul profilo di riferimento e su una variante a ruleset misti, con K_top per ruleset e con l'algoritmo precedente |
+
+Opportunità (combinazioni con lordo positivo valutate da `evaluate`), dati di test simulati:
+
+| Caso | Combinazioni prima → dopo | Opportunità prima → dopo | Recuperate | VALIDATED prima → dopo | Eventi con migliore recuperata |
+|---|---|---|---|---|---|
+| Ruleset unico, 60 eventi | 2.700 → 2.700 | 2.327 → 2.327 | 0 | 2.033 → 2.033 | 0 |
+| Due ruleset + ignoto, 200 eventi | 6.211 → 14.390 (×2,32) | 5.259 → 10.600 | 5.341 | 1.037 → 2.051 | 4 |
+| Due ruleset, 200 eventi | 3.623 → 13.889 (×3,83) | 2.972 → 8.263 | 5.291 | 2.492 → 6.701 | 11 |
+| Solo ruleset ignoti, 40 eventi | 1.800 → 1.800 | 1.571 → 1.571 | 0 | 0 → 0 | 0 |
+
+Nessuna valutazione VALIDATED o SUSPICIOUS ha un ruleset ignoto o diverso (0 su 2.051 e su 6.701).
+
+### 9.3 Documentazione residua (D1)
+
+| Documento | Modifica |
+|---|---|
+| `ADR.md` (v0.2.5) | ADR-028: aggiunta una nota "Stato di implementazione" (verificato in CI), testo e decisione invariati; nuovo **ADR-033** (K_top per ruleset), che sostituisce la regola di F1_PLAN M9 |
+| `F1_PLAN.md` | intestazione con lo stato attuale e lo stato storico della rev. 3; rimando ad ADR-033 in M9 e P3; §9 marcata "alla data della rev. 3"; nuova §10 "Revisioni successive all'approvazione". Il testo approvato è conservato |
+| `TRACEABILITY.md` (v0.2.2) | righe F1 con i test reali e lo stato "F1 verificato in CI" dove coperte; righe miste marcate per fase (es. segnali F2 pianificati); nuove RQ-42…RQ-50 |
+| `ARCHITECTURE.md` (v0.2.3), `DATA_MODEL.md`, `PLAN.md` | §3.3.6-bis e changelog per ADR-033; semantica di `candidates_excluded_by_k_top`; nota in PLAN |
+
+### 9.4 Prestazioni (budget 10 s vincolante)
+
+Variante a ruleset misti del profilo F1 (solo test): `SIM_F1_B02/B04/B06/B08/B10` e `SIM_F1_X2` con un
+ruleset completo diverso. Limite teorico con 2 ruleset: 2 × (27 + 9) = 72 combinazioni per evento,
+≤ 2.160 per ciclo (verificato dal test). Misure locali, Python 3.13, 1 + 5 cicli:
+
+| Backend | Mondo | K_top | Combinazioni/ciclo | Valutazioni/ciclo | Mediana | Massimo |
+|---|---|---|---|---|---|---|
+| SQLite | riferimento (ruleset unico) | per ruleset | 1.221–1.227 | 438–499 | 3,79 s | 4,44 s |
+| SQLite | ruleset misti | precedente | 441–477 | 155–173 | 1,43 s | 1,70 s |
+| SQLite | ruleset misti | per ruleset | 1.968–1.978 | 216–275 | 2,25 s | 2,62 s |
+| PostgreSQL 16 | riferimento (ruleset unico) | per ruleset | 1.221–1.227 | 438–499 | 5,99 s | 7,82 s |
+| PostgreSQL 16 | ruleset misti | precedente | 441–477 | 155–173 | 1,83 s | 2,03 s |
+| PostgreSQL 16 | ruleset misti | per ruleset | 1.968–1.978 | 216–275 | 3,15 s | 3,52 s |
+
+- Sul mondo di riferimento le combinazioni sono le stesse di prima (1.221–1.227): il cambiamento non costa nulla.
+- Con ruleset misti le combinazioni crescono di circa 4,3 volte e il tempo di circa 1,6–1,7 volte, ma restano sotto il riferimento: ogni pool ha meno bookmaker e quindi meno arbitraggi lordi da valutare e salvare.
+- Il massimo locale PostgreSQL sul riferimento (7,82 s) è più alto delle misure locali precedenti (5,54–5,62 s) con codice identico per quel mondo: rumore della macchina locale. Il controllo di regressione lo mostra; la voce che cresce è la scrittura.
+
+### 9.5 Verifiche finali
+
+| Verifica | Esito |
+|---|---|
+| Suite completa, Python 3.13, SQLite + PostgreSQL 16 | **1.117 passati, 1 saltato** |
+| Suite completa, Python 3.11, solo SQLite | **942 passati, 1 saltato** |
+| `ruff check src tests` | pulito |
+| Determinismo, scenario ricco (ruleset unico) | `dccd82154d9d…ad66c`, 278 valutazioni: **invariato** rispetto a prima di ADR-033; uguale su SQLite e PostgreSQL, Python 3.11 e 3.13 |
+| Determinismo, scenario ricco a ruleset misti | `f80f1d03508ab49f…`, 254 valutazioni, uguale su SQLite e PostgreSQL, Python 3.11 e 3.13 |
+| R1 da CLI (`fq arb --cycles 2 --verify`) | SQLite e PostgreSQL: 837 valutazioni ricostruite, **0 differenze** |
+| Audit (`fq audit`) | `ok: true` su entrambi, zero anomalie |
+| CLI, vecchio e nuovo `pool.py` sullo stesso mondo | risultati identici (298 + 539 valutazioni). I totali della CLI variano tra esecuzioni (738, 667, 725, 837) perché il mondo dipende dall'ora di avvio, non dal codice |
+| CI | §9.6 |

@@ -9,9 +9,16 @@ Esclusione a monte (prima di formare le combinazioni):
 
 Le quote sospese, obsolete o non allineate restano nel pool (diventano CHECK_FAILED o EXPIRED).
 
-Selezione dichiarata: per (selezione, lato) le migliori `K_top` quote per quota effettiva (BACK: la più
-alta; LAY: la più bassa), pareggi risolti da (codice bookmaker, fact_uid). Il numero di quote escluse
-è riportato in ogni combinazione.
+Selezione dichiarata, **per ruleset** (ADR-033, approvato il 2026-12-05; prima: K_top sull'intero pool):
+- un pool distinto per ogni ruleset completo R presente nell'evento, formato dalle quote con ruleset R e
+  dalle quote con ruleset assente o incompleto (che non sono escluse a monte e producono RULESET = UNKNOWN);
+- se nessun ruleset è completo, un solo pool con tutte le quote;
+- in ogni pool, per (selezione, lato), le migliori `K_top` quote per quota effettiva (BACK: la più alta;
+  LAY: la più bassa), pareggi risolti da (codice bookmaker, fact_uid);
+- combinazioni S-A e S-B formate solo all'interno di un pool, quindi mai tra ruleset completi diversi;
+- una combinazione presente in più pool (solo gambe con ruleset assente/incompleto) è tenuta una volta,
+  dal primo pool in ordine canonico. Il numero di quote escluse è quello del pool che l'ha prodotta.
+La quota effettiva serve solo all'ordinamento: payoff e profitti usano quota nominale e fee schedule.
 """
 
 from __future__ import annotations
@@ -102,9 +109,16 @@ class Combination:
     excluded_by_k_top: int
 
 
-def combinations(quotes: list[QuoteView], configs: dict[str, BookmakerConfig], k: int) -> list[Combination]:
-    """Combinazioni S-A e S-B di un evento (mercato 1X2, periodo fissato), in ordine deterministico."""
-    pool = [q for q in quotes if leg_eligible(configs.get(q.bookmaker), q)]
+def ruleset_pools(pool: list[QuoteView], configs: dict[str, BookmakerConfig]) -> list[tuple[str | None, list[QuoteView]]]:
+    """Pool per ruleset completo (chiave canonica ordinata); le quote senza ruleset completo entrano in ognuno."""
+    keyed = [(_ruleset_key(configs[q.bookmaker]), q) for q in pool]
+    keys = sorted({key for key, _ in keyed if key is not None})
+    if not keys:
+        return [(None, list(pool))]
+    return [(r, [q for key, q in keyed if key in (r, None)]) for r in keys]
+
+
+def _pool_combinations(pool: list[QuoteView], configs: dict[str, BookmakerConfig], k: int) -> list[Combination]:
     tops: dict[tuple[str, str], TopQuotes] = {}
     for sel in SELECTIONS_1X2:
         for side in (Side.BACK, Side.LAY):
@@ -121,4 +135,18 @@ def combinations(quotes: list[QuoteView], configs: dict[str, BookmakerConfig], k
         for b, lay in product(tops[(sel, Side.BACK)].chosen, tops[(sel, Side.LAY)].chosen):
             if rulesets_compatible((b, lay), configs):
                 out.append(Combination(canonical_legs((b, lay)), excl))
+    return out
+
+
+def combinations(quotes: list[QuoteView], configs: dict[str, BookmakerConfig], k: int) -> list[Combination]:
+    """Combinazioni S-A e S-B di un evento (mercato 1X2, periodo fissato), K_top per ruleset, ordine deterministico."""
+    eligible = [q for q in quotes if leg_eligible(configs.get(q.bookmaker), q)]
+    out: list[Combination] = []
+    seen: set[tuple[int, ...]] = set()
+    for _, pool in ruleset_pools(eligible, configs):
+        for c in _pool_combinations(pool, configs, k):
+            key = tuple(q.fact_uid for q in c.legs)
+            if key not in seen:
+                seen.add(key)
+                out.append(c)
     return out

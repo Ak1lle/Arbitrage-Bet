@@ -100,7 +100,8 @@ jobs:
             ${{ runner.temp }}/perf.jsonl
 
   determinism:
-    # AC-F1-20: stesso digest delle valutazioni tra Python 3.11/3.12/3.13 e tra SQLite e PostgreSQL.
+    # AC-F1-20: stesso digest delle valutazioni tra Python 3.11/3.12/3.13 e tra SQLite e PostgreSQL,
+    # per lo scenario ricco e per la sua variante a ruleset misti (ADR-033).
     needs: [sqlite, postgres]
     runs-on: ubuntu-24.04
     steps:
@@ -115,11 +116,16 @@ jobs:
           import json, pathlib
           rows = [json.loads(l) for p in sorted(pathlib.Path("artifacts").rglob("determinism.jsonl"))
                   for l in p.read_text().splitlines() if l.strip()]
+          scenarios = {}
           for r in rows:
-              print(r["python"], r["backend"], r["digest"], r["evaluations"])
-          combos = {(r["python"][:4], r["backend"]) for r in rows}
-          assert len({r["digest"] for r in rows}) == 1, "digest diversi"
-          assert {c[0] for c in combos} >= {"3.11", "3.12", "3.13"} and {c[1] for c in combos} == {"sqlite", "postgresql"}, combos
+              sc = r.get("scenario", "rich")
+              scenarios.setdefault(sc, []).append(r)
+              print(sc, r["python"], r["backend"], r["digest"], r["evaluations"])
+          assert set(scenarios) == {"rich", "rich_mixed_rulesets"}, set(scenarios)
+          for sc, rs in scenarios.items():
+              combos = {(r["python"][:4], r["backend"]) for r in rs}
+              assert len({r["digest"] for r in rs}) == 1, f"digest diversi: {sc}"
+              assert {c[0] for c in combos} >= {"3.11", "3.12", "3.13"} and {c[1] for c in combos} == {"sqlite", "postgresql"}, (sc, combos)
           for p in sorted(pathlib.Path("artifacts").rglob("perf.jsonl")):
               for l in p.read_text().splitlines():
                   r = json.loads(l)

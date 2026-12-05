@@ -1,23 +1,16 @@
-"""Verifica richiesta in revisione F1 (punto 2): `K_top` sull'intero pool dell'evento (comportamento
-attuale, `pool.combinations`) confrontato con `K_top` applicato separatamente per ruleset (variante di
-riferimento definita **solo in questo test**; il codice di produzione non cambia).
+"""K_top per ruleset (ADR-033, approvato il 2026-12-05) confrontato con il K_top globale precedente.
 
-Variante per ruleset: per ogni ruleset completo R presente nel pool, `pool.combinations` applicato al
-sotto-pool delle quote con ruleset R o con ruleset assente/incompleto (che il pool non esclude a monte,
-ARCHITECTURE §3.3.6-bis); unione delle combinazioni per insieme di `fact_uid`. Con un solo ruleset (o
-nessuno) le due varianti coincidono per costruzione.
+- produzione: `pool.combinations`, un pool per ogni ruleset completo (più le quote con ruleset ignoto);
+- `global_reference`: l'algoritmo precedente (K_top sull'intero pool), ricostruito **solo in questo test**;
+- `per_ruleset_reference`: riferimento indipendente (algoritmo precedente applicato a ogni sotto-pool);
+  la produzione deve coincidere con esso.
 
-Si misura:
-- combinazioni formate dalle due varianti e quelle presenti solo nella variante per ruleset;
-- opportunità perse = combinazioni presenti solo nella variante per ruleset per cui `evaluate` produce
-  una valutazione (arbitraggio lordo positivo), divise per classe;
-- eventi in cui la migliore opportunità (massimo `P̂_min`) non è raggiungibile con `K_top` globale.
+Si verifica: nessuna combinazione tra ruleset completi diversi; ogni combinazione del comportamento
+precedente resta prodotta; opportunità recuperate (per classe) e aumento delle combinazioni; nessun
+VALIDATED/SUSPICIOUS con ruleset ignoto o non identico; con soli ruleset ignoti un unico pool e mai VALIDATED.
 
-Si verifica che **nessuna** delle due varianti formi combinazioni con ruleset completi e diversi e che
-ogni combinazione della variante globale sia anche nella variante per ruleset (il sotto-pool può solo
-migliorare il rango di una quota).
-
-Dati di test SIMULATED, generati con `random.Random(seed)` su interi: nessun float.
+Dati di test SIMULATED, generati con `random.Random(seed)` su interi: nessun float. Il generatore è
+volutamente ricco di arbitraggi lordi: contano i confronti, non i valori assoluti.
 Riepilogo stampato (`pytest -s`) e, se `FQ_KTOP_OUT` è impostata, salvato in JSON.
 """
 
@@ -34,6 +27,7 @@ from football_quant.arbitrage.evaluate import evaluate
 from football_quant.arbitrage.pool import _ruleset_key, combinations, rulesets_compatible
 from football_quant.markets.rulesets import Ruleset
 from tests.f1_engine_helpers import FEE_EX5, SIM_RULESET, bk, combo, event, qv
+from tests.k_top_legacy import legacy_global_combinations
 
 K_TOP = 3
 RS_A = SIM_RULESET
@@ -67,15 +61,17 @@ def _event(r: random.Random, event_id: int, mix: tuple):
     return configs, quotes
 
 
-def per_ruleset_combinations(quotes, configs, k):
-    """Variante di riferimento: K_top applicato separatamente per ogni ruleset completo."""
+def global_reference(quotes, configs, k):
+    """Algoritmo precedente (K_top sull'intero pool), conservato solo nei test (`tests/k_top_legacy.py`)."""
+    return {tuple(q.fact_uid for q in c.legs) for c in legacy_global_combinations(quotes, configs, k)}
+
+
+def per_ruleset_reference(quotes, configs, k):
+    """Riferimento indipendente dalla produzione: l'algoritmo globale su ogni sotto-pool (R ∪ ignoti)."""
     keys = sorted({_ruleset_key(configs[q.bookmaker]) for q in quotes} - {None})
-    groups = keys or [None]
-    out = {}
-    for key in groups:
-        sub = [q for q in quotes if _ruleset_key(configs[q.bookmaker]) in (key, None)]
-        for c in combinations(sub, configs, k):
-            out.setdefault(tuple(q.fact_uid for q in c.legs), c)
+    out = set()
+    for key in keys or [None]:
+        out |= global_reference([q for q in quotes if _ruleset_key(configs[q.bookmaker]) in (key, None)], configs, k)
     return out
 
 
@@ -91,50 +87,64 @@ def _evaluate(c, configs):
 
 def measure(seed: int, events: int, mix: tuple) -> dict:
     r = random.Random(seed)
-    m = Counter({k: 0 for k in ("combinations_global", "combinations_per_ruleset", "combinations_only_per_ruleset",
-                                "opportunities_global", "opportunities_per_ruleset", "opportunities_lost",
-                                "opportunities_lost_net_positive")})
-    lost_by_class = Counter()
-    global_by_class = Counter()
-    best_lost_events = 0
+    m = Counter({k: 0 for k in ("combinations_global_before", "combinations_per_ruleset", "combinations_recovered",
+                                "opportunities_global_before", "opportunities_per_ruleset", "opportunities_recovered",
+                                "opportunities_recovered_net_positive", "validated_or_suspicious",
+                                "validated_with_unknown_ruleset")})
+    recovered_by_class, before_by_class, after_by_class = Counter(), Counter(), Counter()
+    best_recovered_events = 0
     for e in range(1, events + 1):
         configs, quotes = _event(r, e, mix)
-        glob = {tuple(q.fact_uid for q in c.legs): c for c in combinations(quotes, configs, K_TOP)}
-        per = per_ruleset_combinations(quotes, configs, K_TOP)
-        for combos in (glob.values(), per.values()):  # nessuna combinazione con ruleset incompatibili
-            for c in combos:
-                assert rulesets_compatible(c.legs, configs)
-                assert len(_complete_rulesets(c.legs, configs)) <= 1
-        assert set(glob) <= set(per)
-        m["combinations_global"] += len(glob)
+        prod = combinations(quotes, configs, K_TOP)  # produzione: K_top per ruleset (ADR-033)
+        per = {tuple(q.fact_uid for q in c.legs): c for c in prod}
+        assert len(per) == len(prod)  # nessun duplicato
+        assert set(per) == per_ruleset_reference(quotes, configs, K_TOP)
+        glob = global_reference(quotes, configs, K_TOP)
+        assert glob <= set(per)  # nessuna combinazione del comportamento precedente va persa
+        for c in prod:  # nessuna combinazione con ruleset completi diversi
+            assert rulesets_compatible(c.legs, configs)
+            assert len(_complete_rulesets(c.legs, configs)) <= 1
+        m["combinations_global_before"] += len(glob)
         m["combinations_per_ruleset"] += len(per)
-        only_per = [per[key] for key in sorted(set(per) - set(glob))]
-        m["combinations_only_per_ruleset"] += len(only_per)
+        m["combinations_recovered"] += len(set(per) - glob)
         best_glob, best_per = None, None
-        for key, c in per.items():
+        for key in sorted(per):
+            c = per[key]
             ev = _evaluate(c, configs)
             if ev is None:
                 continue
             p = ev.payload
+            cls = f'{p["class"]}/{p["class_reason"]}'
+            after_by_class[cls] += 1
+            m["opportunities_per_ruleset"] += 1
+            if p["class"] in ("VALIDATED_ARB", "SUSPICIOUS_ARB"):  # nessun falso VALIDATED
+                m["validated_or_suspicious"] += 1
+                rs = [configs[q.bookmaker].ruleset for q in c.legs]
+                if any(x is None or not Ruleset.from_dict(x).complete for x in rs):
+                    m["validated_with_unknown_ruleset"] += 1
+                assert len(_complete_rulesets(c.legs, configs)) == 1
+                assert p["checks"]["RULESET"][0] == "PASS"
             profit = p.get("net_min_profit")
             if key in glob:
-                m["opportunities_global"] += 1
-                global_by_class[f'{p["class"]}/{p["class_reason"]}'] += 1
+                m["opportunities_global_before"] += 1
+                before_by_class[cls] += 1
                 if profit is not None:
                     best_glob = profit if best_glob is None else max(best_glob, profit, key=_dec)
             else:
-                m["opportunities_lost"] += 1
-                lost_by_class[f'{p["class"]}/{p["class_reason"]}'] += 1
-                m["opportunities_lost_net_positive"] += bool(ev.net_positive)
-            m["opportunities_per_ruleset"] += 1
+                m["opportunities_recovered"] += 1
+                recovered_by_class[cls] += 1
+                m["opportunities_recovered_net_positive"] += bool(ev.net_positive)
             if profit is not None:
                 best_per = profit if best_per is None else max(best_per, profit, key=_dec)
         if best_per is not None and (best_glob is None or _dec(best_per) > _dec(best_glob)):
-            best_lost_events += 1
+            best_recovered_events += 1
+    assert m["validated_with_unknown_ruleset"] == 0
     return {"seed": seed, "events": events, "k_top": K_TOP, **dict(sorted(m.items())),
-            "opportunities_global_by_class": dict(sorted(global_by_class.items())),
-            "opportunities_lost_by_class": dict(sorted(lost_by_class.items())),
-            "events_best_opportunity_lost": best_lost_events}
+            "combinations_ratio": round(m["combinations_per_ruleset"] / max(1, m["combinations_global_before"]), 3),
+            "by_class_before": dict(sorted(before_by_class.items())),
+            "by_class_after": dict(sorted(after_by_class.items())),
+            "recovered_by_class": dict(sorted(recovered_by_class.items())),
+            "events_best_opportunity_recovered": best_recovered_events}
 
 
 def _dec(text):
@@ -151,23 +161,33 @@ def _report(name: str, res: dict) -> None:
             json.dump(data, fh, sort_keys=True, indent=2)
 
 
-def test_single_ruleset_variants_coincide():
-    """Profilo SIMULATION F1 di riferimento: ruleset identico per tutti ⇒ nessuna opportunità persa."""
+def test_single_ruleset_unchanged():
+    """Profilo SIMULATION F1 di riferimento: ruleset identico per tutti ⇒ stesso insieme di combinazioni di prima."""
     res = measure(seed=11, events=60, mix=(RS_A,))
     _report("single_ruleset", res)
-    assert res["combinations_global"] == res["combinations_per_ruleset"]
-    assert res["opportunities_lost"] == 0 and res["events_best_opportunity_lost"] == 0
+    assert res["combinations_global_before"] == res["combinations_per_ruleset"]
+    assert res["opportunities_recovered"] == 0 and res["events_best_opportunity_recovered"] == 0
 
 
-def test_mixed_rulesets_measure_lost_opportunities():
-    """Due ruleset completi e diversi (+ ruleset ignoto): misura delle opportunità perse dal K_top globale."""
+def test_mixed_rulesets_recover_opportunities():
+    """Due ruleset completi diversi + ruleset ignoto: il K_top per ruleset recupera le opportunità perse."""
     res = measure(seed=23, events=200, mix=(RS_A, RS_B, RS_UNKNOWN))
     _report("mixed_rulesets", res)
-    assert res["combinations_only_per_ruleset"] >= 0  # misura: il test non impone un valore
-    assert res["opportunities_global"] + res["opportunities_lost"] == res["opportunities_per_ruleset"]
+    assert res["opportunities_recovered"] > 0 and res["events_best_opportunity_recovered"] > 0
+    assert res["opportunities_global_before"] + res["opportunities_recovered"] == res["opportunities_per_ruleset"]
 
 
-def test_two_complete_rulesets_only():
+def test_two_complete_rulesets_recover_opportunities():
     res = measure(seed=37, events=200, mix=(RS_A, RS_B))
     _report("two_rulesets", res)
-    assert res["opportunities_global"] + res["opportunities_lost"] == res["opportunities_per_ruleset"]
+    assert res["opportunities_recovered"] > 0
+    assert res["opportunities_global_before"] + res["opportunities_recovered"] == res["opportunities_per_ruleset"]
+
+
+def test_only_unknown_rulesets_single_pool():
+    """Nessun ruleset completo: un solo pool; ogni valutazione ha RULESET UNKNOWN e non è mai VALIDATED."""
+    res = measure(seed=41, events=40, mix=(RS_UNKNOWN,))
+    _report("only_unknown", res)
+    assert res["combinations_global_before"] == res["combinations_per_ruleset"]
+    assert res["validated_or_suspicious"] == 0
+    assert all(k.startswith("THEORETICAL_ARB/") for k in res["by_class_after"])

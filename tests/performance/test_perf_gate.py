@@ -39,3 +39,13 @@ def test_markdown_and_exit_code(tmp_path, capsys):
     out = capsys.readouterr().out
     assert "NEAR_BUDGET" in out and "::warning title=Prestazioni F1::" in out
     assert "| postgresql/3.12 |" in markdown(assess([row("postgresql", "3.12.8", 7.5, 7.6)], BASE)[0])
+
+
+def test_mixed_ruleset_rows_checked_against_budget_only():
+    mixed = {**row("postgresql", "3.12.8", 8.0, 9.0), "profile": "mixed_rulesets", "k_top": "per_ruleset"}
+    res, notes, failed = assess([row("postgresql", "3.12.8", 7.5, 7.6), mixed], BASE)
+    by = {r["key"]: r for r in res}
+    assert by["postgresql/3.12 [mixed_rulesets, per_ruleset]"]["ref_max_s"] is None
+    assert by["postgresql/3.12 [mixed_rulesets, per_ruleset]"]["status"] == "NEAR_BUDGET" and not failed
+    _, _, failed = assess([mixed], BASE)
+    assert failed  # manca la misura PostgreSQL di riferimento
