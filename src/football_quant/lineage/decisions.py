@@ -63,32 +63,38 @@ class DecisionRecorder:
     def composition(self) -> NatureComposition:
         return NatureComposition.of(r.data_nature for r, _ in self.inputs)
 
+    def values(self, *, output: Any, created_at: datetime, cycle: tuple[int, int] | None = None,
+               env: str | None = None) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+        """Valori delle righe `decision` e `decision_input` (senza `decision_id`), unica fonte per
+        `record` e per la registrazione in blocco della fase F1 (`env`: impronta già calcolata)."""
+        comp = enforce_policies([InputDescriptor(role, r.data_nature) for r, role in self.inputs], self.purpose)
+        decision = {
+            "cycle_id": cycle[0] if cycle else None,
+            "fencing_token": cycle[1] if cycle else None,
+            "kind": self.kind,
+            "decision_at": self.decision_at,
+            "code_version": self.code_version,
+            "config_version_id": self.config_version_id,
+            "env_fingerprint": env_fingerprint() if env is None else env,
+            "reproducibility": self.reproducibility,
+            "seed": self.seed,
+            "inputs_hash": inputs_hash([(r.fact_uid, role) for r, role in self.inputs]),
+            "output_hash": canonical_hash(output),
+            "output_payload": canonical_json(output),
+            "nature_composition": comp.as_dict(),
+            "created_at": require_utc(created_at),
+        }
+        inputs = [{"decision_at": self.decision_at, "fact_uid": ref.fact_uid, "available_at": ref.available_at,
+                   "role": role, "data_nature": ref.data_nature} for ref, role in self.inputs]
+        return decision, inputs
+
     def record(self, session: Session, *, output: Any, created_at: datetime,
                cycle: tuple[int, int] | None = None) -> Decision:
-        comp = enforce_policies([InputDescriptor(role, r.data_nature) for r, role in self.inputs], self.purpose)
-        payload = canonical_json(output)
-        decision = Decision(
-            cycle_id=cycle[0] if cycle else None,
-            fencing_token=cycle[1] if cycle else None,
-            kind=self.kind,
-            decision_at=self.decision_at,
-            code_version=self.code_version,
-            config_version_id=self.config_version_id,
-            env_fingerprint=env_fingerprint(),
-            reproducibility=self.reproducibility,
-            seed=self.seed,
-            inputs_hash=inputs_hash([(r.fact_uid, role) for r, role in self.inputs]),
-            output_hash=canonical_hash(output),
-            output_payload=payload,
-            nature_composition=comp.as_dict(),
-            created_at=require_utc(created_at),
-        )
+        values, inputs = self.values(output=output, created_at=created_at, cycle=cycle)
+        decision = Decision(**values)
         session.add(decision)
         session.flush()
-        for ref, role in self.inputs:
-            session.add(DecisionInput(
-                decision_id=decision.id, decision_at=self.decision_at, fact_uid=ref.fact_uid,
-                available_at=ref.available_at, role=role, data_nature=ref.data_nature,
-            ))
+        for row in inputs:
+            session.add(DecisionInput(decision_id=decision.id, **row))
         session.flush()
         return decision
