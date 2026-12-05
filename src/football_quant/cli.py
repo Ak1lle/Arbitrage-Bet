@@ -1,4 +1,4 @@
-"""Riga di comando `fq` (F0): database, dati di riferimento, cicli di ingestione simulati, audit."""
+"""Riga di comando `fq`: database, dati di riferimento, cicli simulati (F0), arbitraggi simulati (F1), audit."""
 
 from __future__ import annotations
 
@@ -77,6 +77,40 @@ def cmd_simulate(args) -> int:
     return 0
 
 
+def cmd_arb(args) -> int:
+    """F1: cicli di ingestione simulata e fase decisionale di arbitraggio. Solo dati SIMULATED, unità teoriche."""
+    from sqlalchemy import select
+
+    from football_quant.arbitrage.rebuild import rebuild_evaluation
+    from football_quant.arbitrage.text import SIMULATION_NOTICE, UNITS_LABEL
+    from football_quant.db.models import ArbEvaluation
+    from football_quant.orchestration.f1_simulation import F1Simulation
+
+    settings = get_settings()
+    engine = _engine()
+    sf = make_session_factory(engine)
+    start = datetime.now(UTC).replace(minute=0, second=0, microsecond=0)
+    sim = F1Simulation.setup(engine, sf, settings, start, seed=args.seed)
+    print(json.dumps({"notice": SIMULATION_NOTICE, "units": UNITS_LABEL}, ensure_ascii=False))
+    failed = 0
+    for i in range(args.cycles):
+        outcome = sim.cycle()
+        arb = outcome.results.get("arbitrage") or {}
+        failed += outcome.status != "COMPLETED"
+        print(json.dumps({"cycle": i + 1, "status": outcome.status, "error": outcome.error,
+                          "evaluations": arb.get("evaluations"), "by_class": arb.get("by_class"),
+                          "combinations": arb.get("combinations"), "elapsed_s": arb.get("elapsed_with_commit_s")},
+                         ensure_ascii=False))
+        sim.clock.advance(args.step)
+    if args.verify:
+        with sf() as s:
+            ids = list(s.scalars(select(ArbEvaluation.id).order_by(ArbEvaluation.id)))
+            bad = [i for i in ids if not rebuild_evaluation(s, i).identical]
+        print(json.dumps({"r1_rebuilt": len(ids), "r1_mismatches": bad}))
+        failed += bool(bad)
+    return 1 if failed else 0
+
+
 def cmd_audit(_args) -> int:
     from football_quant.lineage.audit import record_audit, run_audit
 
@@ -108,6 +142,12 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--cycles", type=int, default=3)
     p.add_argument("--step", type=float, default=60.0, help="secondi simulati tra un ciclo e l'altro")
     p.set_defaults(fn=cmd_simulate)
+    p = sub.add_parser("arb", help="F1: arbitraggi teorici su dati simulati (nessuna scommessa, nessun segnale)")
+    p.add_argument("--cycles", type=int, default=2)
+    p.add_argument("--step", type=float, default=60.0, help="secondi simulati tra un ciclo e l'altro")
+    p.add_argument("--seed", type=int, default=None)
+    p.add_argument("--verify", action="store_true", help="ricostruzione R1 di ogni valutazione salvata")
+    p.set_defaults(fn=cmd_arb)
     sub.add_parser("audit", help="audit di integrità della lineage").set_defaults(fn=cmd_audit)
     sub.add_parser("env", help="impronta dell'ambiente numerico").set_defaults(fn=cmd_env)
     args = parser.parse_args(argv)

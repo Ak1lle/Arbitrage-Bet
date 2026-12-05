@@ -61,3 +61,14 @@ def seed_simulated_sources(session: Session, now: datetime) -> None:
                                   stake_step_status=KnownStatus.UNKNOWN, min_stake=None,
                                   min_stake_status=KnownStatus.UNKNOWN))
     session.flush()
+
+
+def seed_f1_simulated_sources(session: Session, now: datetime) -> None:
+    """Fonti simulate del profilo F1 (approvate per definizione: nessun dato reale)."""
+    from football_quant.providers.simulated import SimF1FixturesProvider, SimF1OddsProvider
+
+    for code in (SimF1FixturesProvider.code, SimF1OddsProvider.code):
+        if session.scalar(select(Source).where(Source.code == code)) is None:
+            session.add(Source(code=code, kind=SourceKind.SIMULATED, approval_status=ApprovalStatus.APPROVED,
+                               approved_at=now, approved_by="system: fonte simulata F1, nessun dato reale"))
+    session.flush()

@@ -56,6 +56,23 @@ class PointInTimeRepository:
     def results(self, decision_at: datetime, event_ids: Sequence[int] | None = None) -> list[ResultFact]:
         return as_of(self.session, ResultFact, decision_at, {"event_id": event_ids} if event_ids is not None else None)
 
+    def market_odds(self, decision_at: datetime, market: str, period: str) -> list[OddsQuoteFact]:
+        """Quote correnti a decision_at per un mercato e un periodo (filtri sulla chiave logica)."""
+        return as_of(self.session, OddsQuoteFact, decision_at, {"market": [market], "period": [period]})
+
+    def odds_row_count(self) -> int:
+        return self.session.scalar(select(func.count()).select_from(OddsQuoteFact))
+
+    def recorded_odds(self, fact_uids: Sequence[int]) -> dict[int, OddsQuoteFact]:
+        """Versioni esatte registrate nella lineage di una decisione (ricostruzione R1)."""
+        if not fact_uids:
+            return {}
+        stmt = select(OddsQuoteFact).where(OddsQuoteFact.fact_uid.in_(list(fact_uids)))
+        return {f.fact_uid: f for f in self.session.scalars(stmt)}
+
+    def recorded_event_state(self, fact_uid: int) -> EventStateFact | None:
+        return self.session.get(EventStateFact, fact_uid)
+
     @staticmethod
     def ref(fact: FactProvenance) -> FactRef:
         return FactRef.of(fact)

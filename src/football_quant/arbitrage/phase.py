@@ -53,13 +53,11 @@ from football_quant.db.models import (
     Bookmaker,
     ConfigVersion,
     CyclePhaseMetric,
-    EventStateFact,
-    OddsQuoteFact,
 )
 from football_quant.lineage.decisions import DecisionRecorder
 from football_quant.lineage.facts import FactRef
 from football_quant.markets.spec import F1_ENABLED_MARKETS
-from football_quant.repository.pit import as_of
+from football_quant.repository.pit import PointInTimeRepository
 
 PHASE_NAME = "arbitrage"
 BUDGET_ERROR = "DECISION_BUDGET_EXCEEDED"
@@ -76,7 +74,8 @@ class PhaseReport:
     decision_at: str
     markets: list[list[str]] = field(default_factory=list)
     quotes_read: int = 0
-    history_rows: int = 0
+    jump_reference_rows: int = 0  # versioni a decision_at − finestra di salto
+    odds_history_rows: int = 0  # righe della tabella delle quote (storico da cui legge as_of)
     combinations: int = 0
     open_reevaluated: int = 0
     evaluations: int = 0
@@ -233,18 +232,19 @@ def decide(session: Session, decision_at: datetime, *, thresholds: Thresholds | 
 
     bookmakers = {b.id: b.code for b in session.scalars(select(Bookmaker))}
     bookmaker_ids = {code: bid for bid, code in bookmakers.items()}
-    states = {f.event_id: f for f in as_of(session, EventStateFact, decision_at)}
+    repo = PointInTimeRepository(session)
+    states = {f.event_id: f for f in repo.event_states(decision_at)}
     for market, period in enabled_markets(session):
         if (market, period) not in F1_ENABLED_MARKETS:
             continue  # mercato abilitato nel catalogo ma fuori dal perimetro del motore F1
         report.markets.append([market, period])
         configs = load_bookmaker_configs(session, decision_at, market, period)
         cv = ensure_config_version(session, config_content(th, market, period, configs, unit_values), created_at)
-        filters = {"market": [market], "period": [period]}
-        current = as_of(session, OddsQuoteFact, decision_at, filters)
-        earlier = as_of(session, OddsQuoteFact, decision_at - timedelta(seconds=th.anomaly_jump_window_s), filters)
+        current = repo.market_odds(decision_at, market, period)
+        earlier = repo.market_odds(decision_at - timedelta(seconds=th.anomaly_jump_window_s), market, period)
         report.quotes_read += len(current)
-        report.history_rows += len(earlier)
+        report.jump_reference_rows += len(earlier)
+        report.odds_history_rows = repo.odds_row_count()
         facts: dict[int, object] = {f.fact_uid: f for f in (*current, *earlier, *states.values())}
         views = [QuoteView.of(f, bookmakers[f.bookmaker_id]) for f in current]
         refs = {(r.event_id, *r.slot): r for r in (QuoteView.of(f, bookmakers[f.bookmaker_id]) for f in earlier)}

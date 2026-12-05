@@ -247,3 +247,116 @@ class SimOddsProvider(Provider):
                         ))
         return ProviderBatch(status=ProviderStatus.OK, fetched_at=now, request_fingerprint=fp,
                              quotes=tuple(quotes), simulation=sim)
+
+
+# --------------------------------------------------------------------------------------------
+# F1: mondo e quote del profilo SIMULATION di riferimento (generatore "f1-1")
+# --------------------------------------------------------------------------------------------
+
+F1_GENERATOR_VERSION = "f1-1"
+#: 12 bookmaker simulati F1 (M15): 10 solo BACK, 2 exchange BACK/LAY. Codici SIM_* ⇒ natura SIMULATED.
+SIM_F1_BOOKMAKERS: tuple[tuple[str, str, str], ...] = tuple(
+    (f"SIM_F1_B{i:02d}", f"Sim F1 Bookmaker {i:02d}", "BOOKMAKER") for i in range(1, 11)
+) + (("SIM_F1_X1", "Sim F1 Exchange 1", "EXCHANGE"), ("SIM_F1_X2", "Sim F1 Exchange 2", "EXCHANGE"))
+
+
+def build_f1_world(seed: int, base_time: datetime, events: int = 30) -> SimWorld:
+    """30 eventi pre-partita: le partite del registro più gare di ritorno (casa e trasferta invertite)."""
+    world = SimWorld.build(seed, base_time, per_competition=5)
+    base = list(world.matches)
+    i = 0
+    while len(world.matches) < events:
+        m = base[i % len(base)]
+        world.matches.append(SimMatch(
+            external_id=f"{m.external_id}-R{i // len(base) + 1}", competition=m.competition, home=m.away,
+            away=m.home, home_aliases=m.away_aliases, away_aliases=m.home_aliases,
+            kickoff_at=base_time + timedelta(minutes=30 * (len(world.matches) + 1)), final_home=m.final_away,
+            final_away=m.final_home, goal_minutes_home=m.goal_minutes_away, goal_minutes_away=m.goal_minutes_home,
+            p_home=max(0.05, 1 - m.p_home - m.p_draw), p_draw=m.p_draw))
+        i += 1
+    del world.matches[events:]
+    return world
+
+
+@dataclass
+class F1Disturbances:
+    """Disturbi del profilo F1 (M15): quote obsolete e sospese, eventi rinviati, un errore palese."""
+
+    stale_pct: int = 10
+    suspended_pct: int = 5
+    postponed_events: int = 2
+    palpable_errors: int = 1
+
+
+class SimF1FixturesProvider(SimFixturesProvider):
+    code = "SIM_F1_FIXTURES"
+
+    def __init__(self, world: SimWorld, disturb: F1Disturbances | None = None) -> None:
+        super().__init__(world)
+        self.f1 = disturb or F1Disturbances()
+
+    def fetch(self, now: datetime) -> ProviderBatch:
+        batch = super().fetch(now)
+        postponed = {m.external_id for m in self.world.matches[-self.f1.postponed_events:]} \
+            if self.f1.postponed_events else set()
+        events = tuple(e.model_copy(update={"phase": EventPhase.POSTPONED})
+                       if e.external_id in postponed and e.phase == EventPhase.SCHEDULED else e for e in batch.events)
+        sim = SimulationInfo(seed=self.world.seed, base_time=self.world.base_time,
+                             generator_version=F1_GENERATOR_VERSION)
+        return ProviderBatch(status=batch.status, fetched_at=batch.fetched_at,
+                             request_fingerprint=self.fingerprint(self.code, {"at": to_fixed(now),
+                                                                              "seed": self.world.seed}),
+                             events=events, results=batch.results, errors=batch.errors, simulation=sim)
+
+
+class SimF1OddsProvider(Provider):
+    """Quote 1X2 FT per i 12 bookmaker F1: margini variabili (arbitraggi occasionali), disturbi dichiarati."""
+
+    code = "SIM_F1_ODDS"
+    kind = SourceKind.SIMULATED
+    data_nature = DataNature.SIMULATED
+
+    def __init__(self, world: SimWorld, disturb: F1Disturbances | None = None, bucket_s: int = 60) -> None:
+        self.world = world
+        self.f1 = disturb or F1Disturbances()
+        self.bucket_s = bucket_s
+
+    def fetch(self, now: datetime) -> ProviderBatch:
+        now = require_utc(now)
+        fp = self.fingerprint(self.code, {"at": to_fixed(now), "seed": self.world.seed})
+        sim = SimulationInfo(seed=self.world.seed, base_time=self.world.base_time,
+                             generator_version=F1_GENERATOR_VERSION)
+        bucket = int(now.timestamp()) // self.bucket_s
+        quotes: list[QuoteDTO] = []
+        palpable = {(m.external_id, SIM_F1_BOOKMAKERS[2][0], "HOME")
+                    for m in self.world.matches[: self.f1.palpable_errors]}
+        for m in self.world.matches:
+            if _phase(m, now)[0] != EventPhase.SCHEDULED:
+                continue
+            probs = {"HOME": m.p_home, "DRAW": m.p_draw, "AWAY": max(0.05, 1 - m.p_home - m.p_draw)}
+            for bk_code, _name, bk_kind in SIM_F1_BOOKMAKERS:
+                r = _rng(self.world.seed, F1_GENERATOR_VERSION, m.external_id, bk_code, bucket)
+                margin = 0.01 if bk_kind == "EXCHANGE" else 0.015 + 0.05 * r.random()
+                for sel, p in probs.items():
+                    stale = r.randrange(100) < self.f1.stale_pct
+                    suspended = r.randrange(100) < self.f1.suspended_pct
+                    t = _exact(now - timedelta(seconds=300 if stale else r.randint(0, 20)))
+                    back = _price(p, margin, (r.random() - 0.5) * 0.06)
+                    if (m.external_id, bk_code, sel) in palpable:
+                        back = (back * 3).quantize(Decimal("0.01"))
+                    sides = [(Side.BACK, back)]
+                    if bk_kind == "EXCHANGE":
+                        sides.append((Side.LAY, back + Decimal("0.02") * (1 + r.randrange(3))))
+                    for side, odds in sides:
+                        quotes.append(QuoteDTO(
+                            event_external_id=m.external_id, competition=m.competition, home=m.home, away=m.away,
+                            kickoff_at=m.kickoff_at, bookmaker_code=bk_code, market=MarketType.MATCH_1X2,
+                            period=Period.FT_REGULAR, line=None, line_status=ValueStatus.NOT_APPLICABLE,
+                            selection=sel, side=side, odds=odds,
+                            availability=QuoteAvailability.SUSPENDED if suspended else QuoteAvailability.OPEN,
+                            max_stake=None,
+                            liquidity=Decimal(50 + r.randint(0, 2000)) if bk_kind == "EXCHANGE" else None,
+                            liquidity_status=ValueStatus.PRESENT if bk_kind == "EXCHANGE" else ValueStatus.UNAVAILABLE,
+                            time=t, data_nature=DataNature.SIMULATED))
+        return ProviderBatch(status=ProviderStatus.OK, fetched_at=now, request_fingerprint=fp,
+                             quotes=tuple(quotes), simulation=sim)

@@ -24,9 +24,8 @@ from football_quant.db.models import (
     ConfigVersion,
     Decision,
     DecisionInput,
-    EventStateFact,
-    OddsQuoteFact,
 )
+from football_quant.repository.pit import PointInTimeRepository
 
 
 @dataclass(frozen=True)
@@ -50,12 +49,14 @@ def rebuild_input(session: Session, evaluation_id: int) -> tuple[CombinationInpu
     inputs = list(session.scalars(select(DecisionInput).where(DecisionInput.decision_id == decision.id)))
     codes = {b.id: b.code for b in session.scalars(select(Bookmaker))}
 
+    repo = PointInTimeRepository(session)
+
     def quotes(uids: list[int]) -> tuple[QuoteView, ...]:
-        facts = {f.fact_uid: f for f in session.scalars(select(OddsQuoteFact).where(OddsQuoteFact.fact_uid.in_(uids)))}
+        facts = repo.recorded_odds(uids)
         return tuple(QuoteView.of(facts[u], codes[facts[u].bookmaker_id]) for u in uids)
 
     state_uid = [i.fact_uid for i in inputs if i.role == "EVENT_STATE"]
-    state = session.get(EventStateFact, state_uid[0]) if state_uid else None
+    state = repo.recorded_event_state(state_uid[0]) if state_uid else None
     configs = {code: BookmakerConfig.from_dict(d) for code, d in content["bookmakers"].items()}
     inp = CombinationInput(
         decision_at=decision.decision_at, event=EventView.of(opp.event_id, state), market=opp.market,

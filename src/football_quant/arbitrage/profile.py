@@ -47,6 +47,7 @@ from football_quant.db.models import (
     MarketDef,
     SettlementRuleset,
 )
+from football_quant.providers.simulated import SIM_F1_BOOKMAKERS
 
 PROFILE_SOURCE = "profilo SIMULATION F1 (dati simulati, nessun bookmaker reale)"
 
@@ -136,13 +137,17 @@ class SimBookmakerProfile:
     fee_lay: tuple[str, str] | None
 
 
-_BK = tuple(SimBookmakerProfile(f"SIM_F1_B{i:02d}", f"Sim F1 Bookmaker {i:02d}", BookmakerKind.BOOKMAKER.value,
-                                "0.01" if i % 2 else "0.5", "1" if i % 3 else "2", None,
-                                (FeeBasis.NONE.value, "0"), None) for i in range(1, 11))
-_EX = tuple(SimBookmakerProfile(f"SIM_F1_X{i}", f"Sim F1 Exchange {i}", BookmakerKind.EXCHANGE.value, "0.01", "2", None,
-                                (FeeBasis.NET_MARKET_WINNINGS.value, rate), (FeeBasis.NET_MARKET_WINNINGS.value, rate))
-            for i, rate in ((1, "0.05"), (2, "0.02")))
-SIM_F1_PROFILE: tuple[SimBookmakerProfile, ...] = _BK + _EX
+def _sim_profile(i: int, code: str, name: str, kind: str) -> SimBookmakerProfile:
+    if kind == BookmakerKind.EXCHANGE.value:
+        rate = ("0.05", "0.02")[i % 2]
+        return SimBookmakerProfile(code, name, kind, "0.01", "2", None, (FeeBasis.NET_MARKET_WINNINGS.value, rate),
+                                   (FeeBasis.NET_MARKET_WINNINGS.value, rate))
+    return SimBookmakerProfile(code, name, kind, "0.01" if i % 2 == 0 else "0.5", "1" if (i + 1) % 3 else "2", None,
+                               (FeeBasis.NONE.value, "0"), None)
+
+
+SIM_F1_PROFILE: tuple[SimBookmakerProfile, ...] = tuple(
+    _sim_profile(i, code, name, kind) for i, (code, name, kind) in enumerate(SIM_F1_BOOKMAKERS))
 SIM_F1_RULESET = {"code": "SIM_F1_RS_1X2_FT", "verification_status": RulesetVerification.SIMULATION.value,
                   "extra_time_included": False, "postponement_rule": "VOID", "postponement_deadline_hours": 48,
                   "abandonment_rule": "VOID", "abandonment_threshold_minutes": 90, "push_rule": "NOT_APPLICABLE"}
