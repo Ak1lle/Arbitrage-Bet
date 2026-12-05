@@ -33,7 +33,7 @@ settings.load_profile(os.environ.get("HYPOTHESIS_PROFILE", "default"))
 PG_URL = os.environ.get("FQ_TEST_PG_URL")
 BACKENDS = ["sqlite"] + (["postgresql"] if PG_URL else [])
 T0 = datetime(2026, 12, 4, 10, 0, tzinfo=UTC)
-KEEP_TABLES = {"alembic_version", "allowed_signal_transition"}
+KEEP_TABLES = {"alembic_version", "allowed_signal_transition", "market_def"}
 
 
 @dataclass

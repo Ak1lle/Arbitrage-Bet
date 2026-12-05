@@ -1,4 +1,4 @@
-"""Schema F0 (DATA_MODEL v0.2.1). Le tabelle di F1+ arriveranno con migrazioni successive.
+"""Schema F0 (DATA_MODEL v0.2.1) e F1 (F1_PLAN rev. 3 §6, migrazione 0002_f1_arbitrage).
 
 Convenzioni:
 - tabelle *_fact: append-only (trigger), chiave primaria = fact_uid del registro dei fatti;
@@ -13,7 +13,9 @@ from decimal import Decimal
 
 from sqlalchemy import (
     BigInteger,
+    Boolean,
     CheckConstraint,
+    Computed,
     ForeignKey,
     ForeignKeyConstraint,
     Index,
@@ -30,18 +32,28 @@ from football_quant.core.enums import (
     SIGNAL_NONE,
     AliasMethod,
     ApprovalStatus,
+    ArbClass,
     AvailabilityBasis,
     BookmakerKind,
+    BookmakerRole,
+    CapacityKind,
+    ClassReason,
     CompetitionKind,
     CycleStatus,
     DataNature,
     DecisionKind,
     DeliveryAttemptOutcome,
     DeliveryStatus,
+    EvaluationContext,
     EventPhase,
+    FeeBasis,
     IngestionOutcome,
     KnownStatus,
+    LicenseRegime,
+    LicenseStatus,
     MarketType,
+    OperationalAvailability,
+    OpportunityStatus,
     OutboxChannel,
     Period,
     ProviderStatus,
@@ -49,10 +61,13 @@ from football_quant.core.enums import (
     ReconciliationAction,
     Reproducibility,
     ResultStatus,
+    RulesetVerification,
     Side,
     SignalKind,
     SignalStatus,
     SourceKind,
+    StakeFeeOnVoid,
+    Structure,
     TimePrecision,
     ValueStatus,
 )
@@ -98,14 +113,22 @@ class TeamAlias(Base):
     created_at: Mapped[datetime] = mapped_column(UTCDateTime())
 
 
+#: Natura del bookmaker calcolata dal codice (ADR-013): il prefisso SIM_ identifica i simulati.
+BOOKMAKER_NATURE_SQL = "CASE WHEN substr(code, 1, 4) = 'SIM_' THEN 'SIMULATED' ELSE 'REAL' END"
+
+
 class Bookmaker(Base):
-    """Identità e parametri tecnici. Licenza, ruolo e disponibilità arrivano in F1 (ADR-013)."""
+    """Identità e parametri tecnici. Licenza, ruolo e disponibilità sono tabelle separate (ADR-013).
+
+    `stake_step` / `min_stake` (F0) non sono usati dal motore F1: i vincoli di capacità sono in
+    `bookmaker_capacity`, con denominazione, stato e fonte (ADR-022)."""
 
     __tablename__ = "bookmaker"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     code: Mapped[str] = mapped_column(String(64), unique=True)
     name: Mapped[str] = mapped_column(String(128))
     kind: Mapped[str] = mapped_column(enum_type(BookmakerKind, "kind"))
+    nature: Mapped[str] = mapped_column(String(16), Computed(BOOKMAKER_NATURE_SQL))
     stake_step: Mapped[Decimal | None] = mapped_column(DecimalType(), nullable=True)
     stake_step_status: Mapped[str] = mapped_column(enum_type(KnownStatus, "stake_step_status"))
     min_stake: Mapped[Decimal | None] = mapped_column(DecimalType(), nullable=True)
@@ -579,7 +602,277 @@ class DeliveryAttempt(Base):
     http_status: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
 
+# --------------------------------------------------------------------------------------------
+# F1 — configurazione dei bookmaker e dei mercati (ADR-011, ADR-012, ADR-013, ADR-022)
+# Tabelle versionate e append-only: una modifica è una nuova riga con valid_from successivo.
+# --------------------------------------------------------------------------------------------
+
+
+class MarketDef(Base):
+    """Mercati riconosciuti e abilitazione (M9, AC-F1-13). In F1 è abilitato solo 1X2 FT_REGULAR."""
+
+    __tablename__ = "market_def"
+    __table_args__ = (UniqueConstraint("market", "period"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    market: Mapped[str] = mapped_column(enum_type(MarketType, "market"))
+    period: Mapped[str] = mapped_column(enum_type(Period, "period"))
+    enabled: Mapped[bool] = mapped_column(Boolean)
+
+
+class SettlementRuleset(Base):
+    """Ruleset di liquidazione per bookmaker (ADR-011). Campi nulli = ruleset incompleto (⇒ UNKNOWN)."""
+
+    __tablename__ = "settlement_ruleset"
+    __table_args__ = (Index("ix_settlement_ruleset_pit", "bookmaker_id", "market", "period", "valid_from", "id"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    code: Mapped[str] = mapped_column(String(64))
+    bookmaker_id: Mapped[int] = mapped_column(ForeignKey("bookmaker.id"))
+    market: Mapped[str] = mapped_column(enum_type(MarketType, "market"))
+    period: Mapped[str] = mapped_column(enum_type(Period, "period"))
+    verification_status: Mapped[str] = mapped_column(enum_type(RulesetVerification, "verification_status"))
+    extra_time_included: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    postponement_rule: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    postponement_deadline_hours: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    abandonment_rule: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    abandonment_threshold_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    push_rule: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    source: Mapped[str] = mapped_column(String(256))
+    valid_from: Mapped[datetime] = mapped_column(UTCDateTime())
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime())
+
+
+class FeeSchedule(Base):
+    """Fee schedule per bookmaker, operazione e periodo (ADR-012). Campi nulli = incompleta (⇒ UNKNOWN)."""
+
+    __tablename__ = "fee_schedule"
+    __table_args__ = (
+        Index("ix_fee_schedule_pit", "bookmaker_id", "side", "market", "period", "valid_from", "id"),
+        CheckConstraint("rate IS NULL OR (CAST(rate AS NUMERIC) >= 0 AND CAST(rate AS NUMERIC) <= 1)",
+                        name="rate_range"),
+        CheckConstraint("min_fee IS NULL OR CAST(min_fee AS NUMERIC) >= 0", name="min_fee_non_negative"),
+    )
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    code: Mapped[str] = mapped_column(String(64))
+    bookmaker_id: Mapped[int] = mapped_column(ForeignKey("bookmaker.id"))
+    side: Mapped[str] = mapped_column(enum_type(Side, "side"))
+    market: Mapped[str] = mapped_column(enum_type(MarketType, "market"))
+    period: Mapped[str] = mapped_column(enum_type(Period, "period"))
+    basis: Mapped[str | None] = mapped_column(enum_type(FeeBasis, "basis"), nullable=True)
+    rate: Mapped[Decimal | None] = mapped_column(DecimalType(), nullable=True)
+    stake_fee_on_void: Mapped[str | None] = mapped_column(enum_type(StakeFeeOnVoid, "stake_fee_on_void"),
+                                                          nullable=True)
+    min_fee: Mapped[Decimal | None] = mapped_column(DecimalType(), nullable=True)
+    verification_status: Mapped[str] = mapped_column(enum_type(RulesetVerification, "verification_status"))
+    source: Mapped[str] = mapped_column(String(256))
+    valid_from: Mapped[datetime] = mapped_column(UTCDateTime())
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime())
+
+
+class BookmakerCapacity(Base):
+    """Vincoli di capacità separati (ADR-022, M7): passo, minimo, massimo. Nessun default: UNKNOWN ⇒ valore NULL."""
+
+    __tablename__ = "bookmaker_capacity"
+    __table_args__ = (
+        Index("ix_bookmaker_capacity_pit", "bookmaker_id", "kind", "valid_from", "id"),
+        CheckConstraint("(value IS NULL) = (status = 'UNKNOWN')", name="value_status_consistent"),
+        CheckConstraint("(value IS NULL) = (denomination IS NULL)", name="denomination_with_value"),
+        CheckConstraint("value IS NULL OR CAST(value AS NUMERIC) > 0", name="value_positive"),
+    )
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    bookmaker_id: Mapped[int] = mapped_column(ForeignKey("bookmaker.id"))
+    kind: Mapped[str] = mapped_column(enum_type(CapacityKind, "kind"))
+    value: Mapped[Decimal | None] = mapped_column(DecimalType(), nullable=True)
+    denomination: Mapped[str | None] = mapped_column(String(16), nullable=True)  # SIM_UNITS o codice valuta
+    status: Mapped[str] = mapped_column(enum_type(KnownStatus, "status"))
+    source: Mapped[str] = mapped_column(String(256))
+    valid_from: Mapped[datetime] = mapped_column(UTCDateTime())
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime())
+
+
+class BookmakerLicense(Base):
+    """Licenza (ADR-013). Regimi ADM e SIMULATION separati e non convertibili (vincoli + trigger)."""
+
+    __tablename__ = "bookmaker_license"
+    __table_args__ = (
+        Index("ix_bookmaker_license_pit", "bookmaker_id", "valid_from", "id"),
+        CheckConstraint(
+            "(regime = 'SIMULATION' AND status = 'SIMULATED_ACTIVE') OR "
+            "(regime = 'ADM' AND status IN ('VERIFIED_ACTIVE', 'VERIFIED_INACTIVE', 'NOT_LICENSED', 'UNVERIFIED'))",
+            name="regime_status"),
+        CheckConstraint(
+            "status NOT IN ('VERIFIED_ACTIVE', 'VERIFIED_INACTIVE') OR "
+            "(verified_at IS NOT NULL AND verified_by IS NOT NULL AND document_ref IS NOT NULL)",
+            name="verified_has_evidence"),
+    )
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    bookmaker_id: Mapped[int] = mapped_column(ForeignKey("bookmaker.id"))
+    regime: Mapped[str] = mapped_column(enum_type(LicenseRegime, "regime"))
+    status: Mapped[str] = mapped_column(enum_type(LicenseStatus, "status"))
+    verified_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    verified_by: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    document_ref: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    source: Mapped[str] = mapped_column(String(256))
+    valid_from: Mapped[datetime] = mapped_column(UTCDateTime())
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime())
+
+
+class BookmakerRoleAssignment(Base):
+    """Ruolo nel motore (ADR-013). PLAYABLE richiede una licenza VERIFIED_ACTIVE o SIMULATED_ACTIVE (trigger)."""
+
+    __tablename__ = "bookmaker_role"
+    __table_args__ = (Index("ix_bookmaker_role_pit", "bookmaker_id", "valid_from", "id"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    bookmaker_id: Mapped[int] = mapped_column(ForeignKey("bookmaker.id"))
+    role: Mapped[str] = mapped_column(enum_type(BookmakerRole, "role"))
+    reason: Mapped[str] = mapped_column(String(256))
+    valid_from: Mapped[datetime] = mapped_column(UTCDateTime())
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime())
+
+
+class BookmakerOperationalNote(Base):
+    """Disponibilità operativa dichiarata dall'utente (ADR-013). Nessuna riga ⇒ UNKNOWN."""
+
+    __tablename__ = "bookmaker_operational_note"
+    __table_args__ = (Index("ix_bookmaker_operational_note_pit", "bookmaker_id", "valid_from", "id"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    bookmaker_id: Mapped[int] = mapped_column(ForeignKey("bookmaker.id"))
+    availability: Mapped[str] = mapped_column(enum_type(OperationalAvailability, "availability"))
+    declared_by: Mapped[str] = mapped_column(String(128))
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    valid_from: Mapped[datetime] = mapped_column(UTCDateTime())
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime())
+
+
+# --------------------------------------------------------------------------------------------
+# F1 — opportunità e valutazioni (F1_PLAN §6, M10, M14)
+# --------------------------------------------------------------------------------------------
+
+
+class ArbOpportunity(Base):
+    """Istanza di un'opportunità: aperta finché non diventa EXPIRED. Al più un'istanza aperta per chiave."""
+
+    __tablename__ = "arb_opportunity"
+    __table_args__ = (
+        Index("uq_arb_opportunity_open_key", "opportunity_key", unique=True,
+              sqlite_where=text("status = 'OPEN'"), postgresql_where=text("status = 'OPEN'")),
+        Index("ix_arb_opportunity_key", "opportunity_key", "id"),
+        CheckConstraint("context = 'SIMULATION'", name="context_simulation"),
+        CheckConstraint("(status = 'EXPIRED') = (expired_at IS NOT NULL)", name="expired_consistent"),
+    )
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    opportunity_key: Mapped[str] = mapped_column(String(64))
+    event_id: Mapped[int] = mapped_column(ForeignKey("event.id"))
+    market: Mapped[str] = mapped_column(enum_type(MarketType, "market"))
+    period: Mapped[str] = mapped_column(enum_type(Period, "period"))
+    structure: Mapped[str] = mapped_column(enum_type(Structure, "structure"))
+    status: Mapped[str] = mapped_column(enum_type(OpportunityStatus, "status"))
+    context: Mapped[str] = mapped_column(enum_type(EvaluationContext, "context"))
+    legs: Mapped[list] = mapped_column(json_type())  # [(bookmaker, selezione, lato)] in ordine canonico
+    opened_at: Mapped[datetime] = mapped_column(UTCDateTime())
+    expired_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+
+
+class ArbEvaluation(Base):
+    """Valutazione di un'opportunità (append-only). Una decisione R1 per valutazione."""
+
+    __tablename__ = "arb_evaluation"
+    __table_args__ = (
+        Index("ix_arb_evaluation_opportunity", "opportunity_id", "decision_at", "id"),
+        CheckConstraint("context = 'SIMULATION'", name="context_simulation"),
+        CheckConstraint("real_world_eligible IS FALSE", name="not_real_world_eligible"),
+        CheckConstraint("class NOT IN ('VALIDATED_ARB', 'SUSPICIOUS_ARB') OR "
+                        "(gross_positive IS TRUE AND net_positive IS TRUE)", name="class_requires_gross_and_net"),
+        CheckConstraint("capital_units IS NULL OR CAST(capital_units AS NUMERIC) <= CAST(total_stake_target AS NUMERIC)",
+                        name="capital_within_target"),
+        CheckConstraint("CAST(total_stake_target AS NUMERIC) = 100", name="total_stake_target_fixed"),
+        CheckConstraint("(net_min_profit IS NULL) = (capital_units IS NULL)", name="profit_with_capital"),
+    )
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    decision_id: Mapped[int] = mapped_column(ForeignKey("decision.id"), unique=True)
+    opportunity_id: Mapped[int] = mapped_column(ForeignKey("arb_opportunity.id"))
+    cycle_id: Mapped[int | None] = mapped_column(ForeignKey("cycle.id"), nullable=True)
+    decision_at: Mapped[datetime] = mapped_column(UTCDateTime())
+    structure: Mapped[str] = mapped_column(enum_type(Structure, "structure"))
+    context: Mapped[str] = mapped_column(enum_type(EvaluationContext, "context"))
+    real_world_eligible: Mapped[bool] = mapped_column(Boolean)
+    gross_positive: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    gross_t: Mapped[str | None] = mapped_column(String(128), nullable=True)  # razionale esatto "p/q"
+    net_positive: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    net_t: Mapped[str | None] = mapped_column(String(128), nullable=True)  # ottimo continuo "p/q"
+    net_min_profit: Mapped[Decimal | None] = mapped_column(DecimalType(), nullable=True)  # su puntate arrotondate
+    capital_units: Mapped[Decimal | None] = mapped_column(DecimalType(), nullable=True)  # K̂
+    total_stake_target: Mapped[Decimal] = mapped_column(DecimalType())  # T = 100
+    roi: Mapped[str | None] = mapped_column(String(128), nullable=True)  # P̂_min / K̂ esatto "p/q"
+    arb_class: Mapped[str] = mapped_column("class", enum_type(ArbClass, "class"))
+    class_reason: Mapped[str] = mapped_column(enum_type(ClassReason, "class_reason"))
+    checks: Mapped[dict] = mapped_column(json_type())
+    flags: Mapped[list] = mapped_column(json_type())
+    warnings: Mapped[list] = mapped_column(json_type())
+    certificate: Mapped[dict | None] = mapped_column(json_type(), nullable=True)
+    rounding: Mapped[dict | None] = mapped_column(json_type(), nullable=True)  # candidati, K̂, motivi di esclusione
+    candidates_excluded_by_k_top: Mapped[int] = mapped_column(Integer)
+    open_instance_before: Mapped[bool] = mapped_column(Boolean)
+    missing_slots: Mapped[list] = mapped_column(json_type())
+    payload_hash: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime())
+
+
+class ArbLeg(Base):
+    """Gamba di una valutazione: versione esatta della quota (fact_uid), puntata, liability (M14)."""
+
+    __tablename__ = "arb_leg"
+    __table_args__ = (UniqueConstraint("evaluation_id", "leg_index"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    evaluation_id: Mapped[int] = mapped_column(ForeignKey("arb_evaluation.id"))
+    leg_index: Mapped[int] = mapped_column(Integer)
+    fact_uid: Mapped[int] = mapped_column(BigInteger().with_variant(Integer, "sqlite"), ForeignKey("fact_registry.fact_uid"))
+    bookmaker_id: Mapped[int] = mapped_column(ForeignKey("bookmaker.id"))
+    selection: Mapped[str] = mapped_column(String(32))
+    side: Mapped[str] = mapped_column(enum_type(Side, "side"))
+    odds: Mapped[Decimal] = mapped_column(DecimalType())
+    stake_continuous: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    stake: Mapped[Decimal | None] = mapped_column(DecimalType(), nullable=True)
+    liability: Mapped[Decimal | None] = mapped_column(DecimalType(), nullable=True)
+    fee_schedule_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    ruleset_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    stake_step_status: Mapped[str] = mapped_column(enum_type(KnownStatus, "stake_step_status"))
+    min_stake_status: Mapped[str] = mapped_column(enum_type(KnownStatus, "min_stake_status"))
+
+
+class ArbScenarioResult(Base):
+    """G, F_op, F_mkt e N per scenario sulle puntate arrotondate (M14, AC-F1-06)."""
+
+    __tablename__ = "arb_scenario_result"
+    __table_args__ = (UniqueConstraint("evaluation_id", "scenario"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    evaluation_id: Mapped[int] = mapped_column(ForeignKey("arb_evaluation.id"))
+    scenario: Mapped[str] = mapped_column(String(64))
+    kind: Mapped[str] = mapped_column(String(16))  # MAIN / IRREGULAR
+    gross: Mapped[Decimal] = mapped_column(DecimalType())
+    fee_op: Mapped[Decimal] = mapped_column(DecimalType())
+    fee_mkt: Mapped[Decimal] = mapped_column(DecimalType())
+    net: Mapped[Decimal] = mapped_column(DecimalType())
+
+
+class CyclePhaseMetric(Base):
+    """Metriche della fase decisionale (M15): conteggi e tempi, salvati con la fase."""
+
+    __tablename__ = "cycle_phase_metric"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    cycle_id: Mapped[int] = mapped_column(ForeignKey("cycle.id"))
+    phase: Mapped[str] = mapped_column(String(32))
+    metrics: Mapped[dict] = mapped_column(json_type())
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime())
+
+
+#: Tabelle F1 protette da trigger append-only (in aggiunta a quelle di F0).
+F1_APPEND_ONLY_TABLES: tuple[str, ...] = (
+    "settlement_ruleset", "fee_schedule", "bookmaker_capacity", "bookmaker_license", "bookmaker_role",
+    "bookmaker_operational_note", "arb_evaluation", "arb_leg", "arb_scenario_result", "cycle_phase_metric",
+)
+
 #: Tabelle protette da trigger contro UPDATE e DELETE (ADR-008, ADR-025).
 APPEND_ONLY_TABLES: tuple[str, ...] = (
     "fact_registry", *FACT_MODELS.keys(), "decision", "decision_input", "signal_version", "signal_transition",
+    *F1_APPEND_ONLY_TABLES,
 )
