@@ -219,13 +219,19 @@ def _scenario_values(evaluation_id: int, sc: dict) -> dict:
             "net": Decimal(sc["net"])}
 
 
+#: C2: valori NULL resi esplicitamente, così tutte le righe di una tabella hanno le stesse colonne e
+#: viaggiano in un solo INSERT multi-riga (altrimenti l'ORM divide il blocco per insieme di chiavi non nulle).
+#: Le tabelle registrate qui non hanno valori di default sulle colonne: NULL esplicito = colonna omessa.
+BULK = {"render_nulls": True}
+
+
 def _insert_returning_ids(session: Session, model, rows: list[dict]) -> list[int]:
     """INSERT multi-riga con RETURNING nell'ordine dei parametri: gli id sono assegnati nello stesso ordine
     in cui la registrazione riga per riga li assegnerebbe (una sequenza per tabella)."""
     if not rows:
         return []
     stmt = insert(model).returning(model.id, sort_by_parameter_order=True)
-    return list(session.scalars(stmt, rows))
+    return list(session.scalars(stmt, rows, execution_options=BULK))
 
 
 def persist_batch(session: Session, done: list[tuple[WorkItem, Evaluation]], facts: dict[int, object], *,
@@ -252,7 +258,7 @@ def persist_batch(session: Session, done: list[tuple[WorkItem, Evaluation]], fac
     decision_ids = _insert_returning_ids(session, Decision, decisions)
     input_rows = [{"decision_id": did, **row} for did, ins in zip(decision_ids, inputs, strict=True) for row in ins]
     if input_rows:
-        session.execute(insert(DecisionInput), input_rows)
+        session.execute(insert(DecisionInput), input_rows, execution_options=BULK)
     evaluation_ids = _insert_returning_ids(session, ArbEvaluation, [
         _evaluation_values(item, ev, decision_id=did, opportunity_id=oid, payload_hash=d["output_hash"],
                            cycle=cycle, created_at=created_at)
@@ -260,11 +266,11 @@ def persist_batch(session: Session, done: list[tuple[WorkItem, Evaluation]], fac
     legs = [_leg_values(eid, leg, bookmaker_ids) for (_, ev), eid in zip(done, evaluation_ids, strict=True)
             for leg in ev.legs]
     if legs:
-        session.execute(insert(ArbLeg), legs)
+        session.execute(insert(ArbLeg), legs, execution_options=BULK)
     scenarios = [_scenario_values(eid, sc) for (_, ev), eid in zip(done, evaluation_ids, strict=True)
                  for sc in ev.scenarios]
     if scenarios:
-        session.execute(insert(ArbScenarioResult), scenarios)
+        session.execute(insert(ArbScenarioResult), scenarios, execution_options=BULK)
     expired = [{"id": oid, "status": OpportunityStatus.EXPIRED, "expired_at": item.inp.decision_at}
                for (item, ev), oid in zip(done, opportunity_ids, strict=True) if ev.arb_class == ArbClass.EXPIRED_ARB]
     if expired:
