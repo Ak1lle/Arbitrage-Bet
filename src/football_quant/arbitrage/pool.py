@@ -1,0 +1,124 @@
+"""Pool delle quote e combinazioni candidate (F1_PLAN M9, M15). Funzioni pure, nessun database.
+
+Esclusione a monte (prima di formare le combinazioni):
+- bookmaker con ruolo diverso da PLAYABLE o disponibilità UNAVAILABLE;
+- bookmaker o quota di natura diversa da SIMULATED (F1);
+- evento non pre-partita (le istanze aperte sono rivalutate a parte);
+- combinazioni con ruleset **completi e diversi** (provabilmente non identici). Un ruleset assente o
+  incompleto non è escluso qui: la combinazione è valutata e riceve RULESET = UNKNOWN (mai VALIDATED).
+
+Le quote sospese, obsolete o non allineate restano nel pool (diventano CHECK_FAILED o EXPIRED).
+
+Selezione dichiarata: per (selezione, lato) le migliori `K_top` quote per quota effettiva (BACK: la più
+alta; LAY: la più bassa), pareggi risolti da (codice bookmaker, fact_uid). Il numero di quote escluse
+è riportato in ogni combinazione.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from dataclasses import dataclass
+from fractions import Fraction
+from itertools import product
+
+from football_quant.arbitrage.exact import to_fraction
+from football_quant.arbitrage.inputs import BookmakerConfig, QuoteView
+from football_quant.core.enums import (
+    BookmakerKind,
+    BookmakerNature,
+    BookmakerRole,
+    DataNature,
+    FeeBasis,
+    OperationalAvailability,
+    Side,
+)
+from football_quant.fees.schedule import FeeSpec
+from football_quant.markets.rulesets import Ruleset
+from football_quant.markets.spec import SELECTIONS_1X2, selection_rank
+
+
+def leg_eligible(cfg: BookmakerConfig | None, q: QuoteView) -> bool:
+    return (cfg is not None and cfg.role == BookmakerRole.PLAYABLE
+            and cfg.operational != OperationalAvailability.UNAVAILABLE
+            and cfg.nature == BookmakerNature.SIMULATED and q.data_nature == DataNature.SIMULATED
+            and (q.side == Side.BACK or cfg.kind == BookmakerKind.EXCHANGE))
+
+
+def _fee(cfg: BookmakerConfig, side: str) -> FeeSpec | None:
+    d = cfg.fees.get(side)
+    if d is None:
+        return None
+    spec = FeeSpec.from_values(d.get("basis"), d.get("rate"), d.get("stake_fee_on_void"), d.get("min_fee"),
+                               d.get("code", ""))
+    return spec if spec.complete else None
+
+
+def effective_price(q: QuoteView, cfg: BookmakerConfig) -> Fraction:
+    """Quota effettiva per l'ordinamento. Commissione sconosciuta o non sulla vincita ⇒ quota nominale.
+
+    BACK: o' = 1 + (o − 1)(1 − c). LAY: prezzo equivalente 1 + (o − 1)/(1 − c) (c < 1): più basso è migliore.
+    """
+    o = to_fraction(q.odds)
+    fee = _fee(cfg, q.side)
+    if fee is None or fee.basis not in (FeeBasis.WINNINGS_PER_BET, FeeBasis.NET_MARKET_WINNINGS) or fee.rate == 0:
+        return o
+    if q.side == Side.BACK:
+        return 1 + (o - 1) * (1 - fee.rate)
+    return o if fee.rate >= 1 else 1 + (o - 1) / (1 - fee.rate)
+
+
+@dataclass(frozen=True)
+class TopQuotes:
+    chosen: tuple[QuoteView, ...]
+    excluded: int
+
+
+def top_k(quotes: Iterable[QuoteView], configs: dict[str, BookmakerConfig], side: str, k: int) -> TopQuotes:
+    qs = list(quotes)
+    sign = -1 if side == Side.BACK else 1
+    qs.sort(key=lambda q: (sign * effective_price(q, configs[q.bookmaker]), q.bookmaker, q.fact_uid))
+    return TopQuotes(tuple(qs[:k]), max(0, len(qs) - k))
+
+
+def canonical_legs(legs: Iterable[QuoteView]) -> tuple[QuoteView, ...]:
+    return tuple(sorted(legs, key=lambda q: (selection_rank(q.selection), q.side, q.bookmaker, q.fact_uid)))
+
+
+def _ruleset_key(cfg: BookmakerConfig) -> str | None:
+    if cfg.ruleset is None:
+        return None
+    r = Ruleset.from_dict(cfg.ruleset)
+    return r.canonical() if r.complete else None
+
+
+def rulesets_compatible(legs: Iterable[QuoteView], configs: dict[str, BookmakerConfig]) -> bool:
+    keys = {k for k in (_ruleset_key(configs[q.bookmaker]) for q in legs) if k is not None}
+    return len(keys) <= 1
+
+
+@dataclass(frozen=True)
+class Combination:
+    legs: tuple[QuoteView, ...]  # ordine canonico
+    excluded_by_k_top: int
+
+
+def combinations(quotes: list[QuoteView], configs: dict[str, BookmakerConfig], k: int) -> list[Combination]:
+    """Combinazioni S-A e S-B di un evento (mercato 1X2, periodo fissato), in ordine deterministico."""
+    pool = [q for q in quotes if leg_eligible(configs.get(q.bookmaker), q)]
+    tops: dict[tuple[str, str], TopQuotes] = {}
+    for sel in SELECTIONS_1X2:
+        for side in (Side.BACK, Side.LAY):
+            tops[(sel, side)] = top_k((q for q in pool if q.selection == sel and q.side == side), configs, side, k)
+    out: list[Combination] = []
+    # S-A: tre BACK su H, D, A
+    sa_excluded = sum(tops[(s, Side.BACK)].excluded for s in SELECTIONS_1X2)
+    for legs in product(*(tops[(s, Side.BACK)].chosen for s in SELECTIONS_1X2)):
+        if rulesets_compatible(legs, configs):
+            out.append(Combination(canonical_legs(legs), sa_excluded))
+    # S-B: BACK + LAY sulla stessa selezione (LAY solo da exchange)
+    for sel in SELECTIONS_1X2:
+        excl = tops[(sel, Side.BACK)].excluded + tops[(sel, Side.LAY)].excluded
+        for b, lay in product(tops[(sel, Side.BACK)].chosen, tops[(sel, Side.LAY)].chosen):
+            if rulesets_compatible((b, lay), configs):
+                out.append(Combination(canonical_legs((b, lay)), excl))
+    return out
