@@ -207,3 +207,106 @@ class DeliveryAttemptOutcome(StrEnum):
     TIMEOUT = "TIMEOUT"
     CRASH_RECOVERED = "CRASH_RECOVERED"
     LEASE_EXPIRED = "LEASE_EXPIRED"
+
+
+# --------------------------------------------------------------------------------------------
+# F1 — arbitraggio (F1_PLAN rev. 3, ADR-010…013, ADR-022, ADR-024, ADR-028…032)
+# --------------------------------------------------------------------------------------------
+
+
+class BookmakerNature(StrEnum):
+    """Natura del bookmaker (ADR-013): REAL ↔ regime ADM, SIMULATED (codice SIM_*) ↔ regime SIMULATION."""
+
+    REAL = "REAL"
+    SIMULATED = "SIMULATED"
+
+
+class LicenseRegime(StrEnum):
+    ADM = "ADM"
+    SIMULATION = "SIMULATION"
+
+
+class LicenseStatus(StrEnum):
+    VERIFIED_ACTIVE = "VERIFIED_ACTIVE"
+    VERIFIED_INACTIVE = "VERIFIED_INACTIVE"
+    NOT_LICENSED = "NOT_LICENSED"
+    UNVERIFIED = "UNVERIFIED"
+    SIMULATED_ACTIVE = "SIMULATED_ACTIVE"  # solo regime SIMULATION, mai confuso con VERIFIED_ACTIVE
+
+
+class BookmakerRole(StrEnum):
+    PLAYABLE = "PLAYABLE"
+    REFERENCE = "REFERENCE"
+    DISABLED = "DISABLED"
+
+
+class OperationalAvailability(StrEnum):
+    UNKNOWN = "UNKNOWN"
+    AVAILABLE = "AVAILABLE"
+    LIMITED = "LIMITED"
+    UNAVAILABLE = "UNAVAILABLE"
+
+
+class RulesetVerification(StrEnum):
+    SIMULATION = "SIMULATION"
+    VERIFIED = "VERIFIED"
+    UNVERIFIED = "UNVERIFIED"
+
+
+class FeeBasis(StrEnum):
+    WINNINGS_PER_BET = "WINNINGS_PER_BET"
+    STAKE = "STAKE"
+    NONE = "NONE"
+    NET_MARKET_WINNINGS = "NET_MARKET_WINNINGS"
+
+
+class StakeFeeOnVoid(StrEnum):
+    CHARGED = "CHARGED"
+    REFUNDED = "REFUNDED"
+
+
+class CapacityKind(StrEnum):
+    STAKE_STEP = "STAKE_STEP"
+    MIN_STAKE = "MIN_STAKE"
+    MAX_STAKE = "MAX_STAKE"
+
+
+class Structure(StrEnum):
+    S_A = "S_A"  # tre BACK su 1, X, 2
+    S_B = "S_B"  # BACK + LAY sulla stessa selezione, LAY su exchange
+
+
+class ArbClass(StrEnum):
+    THEORETICAL_ARB = "THEORETICAL_ARB"
+    VALIDATED_ARB = "VALIDATED_ARB"
+    SUSPICIOUS_ARB = "SUSPICIOUS_ARB"
+    EXPIRED_ARB = "EXPIRED_ARB"
+
+
+class ClassReason(StrEnum):
+    GROSS_GONE = "GROSS_GONE"
+    LEG_UNAVAILABLE = "LEG_UNAVAILABLE"
+    STALE = "STALE"
+    KICKOFF = "KICKOFF"
+    EVENT_STATE = "EVENT_STATE"
+    NET_NOT_POSITIVE = "NET_NOT_POSITIVE"
+    CHECK_FAILED = "CHECK_FAILED"
+    CHECK_UNKNOWN = "CHECK_UNKNOWN"
+    SUSPICION_FLAGS = "SUSPICION_FLAGS"
+    ALL_CHECKS_PASSED = "ALL_CHECKS_PASSED"
+
+
+class CheckStatus(StrEnum):
+    PASS = "PASS"
+    WARN = "WARN"
+    FAIL = "FAIL"
+    UNKNOWN = "UNKNOWN"
+
+
+class OpportunityStatus(StrEnum):
+    OPEN = "OPEN"
+    EXPIRED = "EXPIRED"
+
+
+class EvaluationContext(StrEnum):
+    SIMULATION = "SIMULATION"
