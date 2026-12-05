@@ -1,4 +1,5 @@
-# CI di F0 (AC-F0-01): lint, suite completa su SQLite, suite completa su SQLite + PostgreSQL 16.
+# CI di F0 (AC-F0-01) e F1: lint, suite completa su SQLite (Python 3.11/3.12/3.13), suite completa su
+# SQLite + PostgreSQL 16, confronto dei digest di determinismo (AC-F1-20) e misure di prestazione (M15).
 # Nessun segreto: PostgreSQL di servizio con autenticazione trust, solo per i test.
 name: ci
 
@@ -36,6 +37,9 @@ jobs:
       - name: Ambiente di esecuzione (impronta R2)
         run: fq env
       - name: Test (solo SQLite)
+        env:
+          FQ_DETERMINISM_OUT: ${{ runner.temp }}/determinism.jsonl
+          FQ_PERF_OUT: ${{ runner.temp }}/perf.jsonl
         run: pytest -rs -v
       - name: Smoke test della CLI
         env:
@@ -43,7 +47,14 @@ jobs:
         run: |
           fq db upgrade
           fq simulate --cycles 2 --step 300
+          fq arb --cycles 2 --verify
           fq audit
+      - uses: actions/upload-artifact@v4
+        with:
+          name: f1-sqlite-py${{ matrix.python-version }}
+          path: |
+            ${{ runner.temp }}/determinism.jsonl
+            ${{ runner.temp }}/perf.jsonl
 
   postgres:
     runs-on: ubuntu-24.04
@@ -65,6 +76,9 @@ jobs:
           python-version: "3.12"
       - run: pip install -e ".[dev]"
       - name: Test (SQLite e PostgreSQL)
+        env:
+          FQ_DETERMINISM_OUT: ${{ runner.temp }}/determinism.jsonl
+          FQ_PERF_OUT: ${{ runner.temp }}/perf.jsonl
         run: pytest -rs -v
       - name: Smoke test della CLI su PostgreSQL
         env:
@@ -72,4 +86,38 @@ jobs:
         run: |
           fq db upgrade
           fq simulate --cycles 2 --step 300
+          fq arb --cycles 2 --verify
           fq audit
+      - uses: actions/upload-artifact@v4
+        with:
+          name: f1-postgres-py3.12
+          path: |
+            ${{ runner.temp }}/determinism.jsonl
+            ${{ runner.temp }}/perf.jsonl
+
+  determinism:
+    # AC-F1-20: stesso digest delle valutazioni tra Python 3.11/3.12/3.13 e tra SQLite e PostgreSQL.
+    needs: [sqlite, postgres]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: f1-*
+          path: artifacts
+      - name: Confronto dei digest e riepilogo delle prestazioni
+        run: |
+          python3 - <<'PY'
+          import json, pathlib
+          rows = [json.loads(l) for p in sorted(pathlib.Path("artifacts").rglob("determinism.jsonl"))
+                  for l in p.read_text().splitlines() if l.strip()]
+          for r in rows:
+              print(r["python"], r["backend"], r["digest"], r["evaluations"])
+          combos = {(r["python"][:4], r["backend"]) for r in rows}
+          assert len({r["digest"] for r in rows}) == 1, "digest diversi"
+          assert {c[0] for c in combos} >= {"3.11", "3.12", "3.13"} and {c[1] for c in combos} == {"sqlite", "postgresql"}, combos
+          for p in sorted(pathlib.Path("artifacts").rglob("perf.jsonl")):
+              for l in p.read_text().splitlines():
+                  r = json.loads(l)
+                  print(p.parent.name, r["backend"], r["python"], "mediana", r["median_s"], "massimo", r["max_s"])
+          print("determinismo: OK")
+          PY
