@@ -1,6 +1,6 @@
 # FOOTBALL QUANT — Verbale finale di accettazione F1
 
-Data: 2026-12-05 (rev. 1; rev. 2 in §9) · Fase: F1 (arbitraggi 1X2 teorici) · Contesto: **SIMULATION**
+Data: 2026-12-05 (rev. 1; rev. 2 in §9; rev. 3 in §10) · Fase: F1 (arbitraggi 1X2 teorici) · Contesto: **SIMULATION**
 
 Questo verbale chiude la verifica della fase F1 e prepara il rilascio.
 Non contiene modifiche al motore, ai payoff, alle commissioni, agli arrotondamenti, alle classificazioni o alle soglie.
@@ -422,3 +422,62 @@ Cause:
 
 D-1 e D-2 sono risolte.
 Nessun tag pubblicato, nessun merge, nessuna modifica a codice, test, CI o soglie; F2 non è stata avviata.
+
+---
+
+## 10. Revisione 3 — integrazione dell'ottimizzazione delle prestazioni (2026-12-05)
+
+Revisione richiesta dall'approvazione dell'utente del rapporto F1_PERFORMANCE_OPTIMIZATION_REPORT:
+integrazione di C1 + C2 + I2 (commit `86b00fb` del branch `claude/f1-perf-optimization`) in `claude/f1-arbitrage`.
+Risponde alla decisione 1 di §9.5 ("autorizzare un intervento sulle prestazioni della fase decisionale").
+
+### 10.1 Integrazione
+
+| Voce | Valore |
+|---|---|
+| Base | `716804e` (testa di `claude/f1-arbitrage`, allineata a `origin`, working tree pulito) |
+| Modo | avanzamento rapido (`git merge --ff-only`): i commit `985cb20` (C1), `c41e25a` (C2), `86b00fb` (I2) sono integrati senza modifiche |
+| Commit definitivo | il commit che introduce questa revisione 3 (aggiorna solo `docs/F1_REPORT.md` §10 e questo verbale); l'hash è nel riepilogo di consegna, per la stessa ragione di §9.2 |
+| Da `716804e` al commit definitivo | `src/football_quant/arbitrage/phase.py`, `src/football_quant/lineage/decisions.py`, `tests/persist_legacy.py` e `tests/integration/test_persist_batch_equivalence.py` (nuovi), `.github/scripts/runner_info.py` (nuovo), `.github/workflows/ci.yml`, `docs/F1_REPORT.md`, `docs/F1_FINAL_ACCEPTANCE.md` |
+| C3 | non applicato |
+| TRACEABILITY | invariata (v0.2.3): nessun requisito nuovo o modificato; AC-F1-10 resta collegato a RQ-49 e ai test di prestazioni esistenti |
+
+**Non modificati:** payoff, commissioni, arrotondamenti, classificazioni, soglie, solutore, regole dei ruleset,
+K_top e ADR-033, budget di 10 s, AC-F1-10 e ADR-032, asserzioni dei test esistenti.
+
+### 10.2 Equivalenza e verifiche
+
+Dettagli in F1_REPORT §10.2. In sintesi:
+
+- dump completo di 40 tabelle, R1 e audit identici a `716804e` su SQLite e PostgreSQL, 4 carichi;
+- digest di determinismo invariati: `rich` = `dccd82154d9d…715ad66c` (278), `rich_mixed_rulesets` = `f80f1d03508a…c188a5fe8c` (254);
+- test di equivalenza nel repository, con controllo di mutazione;
+- rollback e budget di ADR-032 (`DECISION_BUDGET_EXCEEDED`, ciclo FAILED senza scritture parziali): test esistenti superati, invariati.
+
+### 10.3 Effetto su §9.3 (superamento del budget)
+
+| Misura, PostgreSQL riferimento in CI | Prima (`0a7c34d`…`716804e`) | Dopo (`86b00fb`, run `47543408433`, 3 tentativi) |
+|---|---|---|
+| Massimo | 6,97–9,74 s, una run oltre 10 s (FAILED) | 3,53 / 3,67 / 5,15 s |
+| % del budget, caso peggiore | > 100% | 52% (runner lento Xeon 8573C a 3,0 GHz) |
+
+La causa di §9.3 (variabilità della velocità dei runner, P7) resta, ma il caso peggiore osservato passa da oltre il
+budget a circa metà del budget, con lo stesso criterio AC-F1-10 e lo stesso budget di ADR-032.
+La causa (a) del blocco della revisione 2 è risolta, a condizione di una CI verde sul commit definitivo
+(riportata nel riepilogo di consegna).
+
+### 10.4 Tag
+
+Invariato rispetto a §9.4: `f1.0.0` resta locale su `0a7c34d`, non pubblicato, non spostato.
+Per il rilascio serve l'autorizzazione a rimuoverlo e ricrearlo sul commit definitivo, poi a pubblicarlo.
+
+---
+
+## Stato finale (revisione 3)
+
+**READY_FOR_F1_RELEASE**, subordinato alla CI verde sul commit definitivo (riepilogo di consegna).
+
+- Causa (a) della revisione 2: risolta dall'ottimizzazione (§10.3).
+- Causa (b): il tag richiede ancora l'autorizzazione dell'utente (§10.4); non è un difetto della versione.
+
+Nessun merge su `main`, nessun tag pubblicato o spostato, F2 non avviata.

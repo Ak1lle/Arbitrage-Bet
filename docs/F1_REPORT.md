@@ -454,3 +454,69 @@ Lettura:
 - sul mondo di riferimento il codice di selezione è equivalente al precedente (stesse combinazioni, stesso digest): le variazioni di tempo sono del runner;
 - l'avviso su sqlite/3.11 si ripete come nella run precedente e nasce dalle valutazioni pure, con codice motore invariato: runner più lento (P7);
 - PostgreSQL resta il punto più vicino al limite: 7,99 s, appena sotto la soglia di avviso di 8 s, con la scrittura come voce principale. Il budget di 10 s non è mai superato; il margine è di circa 2 s.
+
+## 10. Ottimizzazione delle prestazioni della fase decisionale (C1 + C2 + I2, 2026-12-05)
+
+Interventi approvati dall'utente dopo l'indagine sulle prestazioni (superamento del budget nella run
+`47522486361`, §9.3 di F1_FINAL_ACCEPTANCE). Sviluppati sul branch `claude/f1-perf-optimization` e
+integrati in `claude/f1-arbitrage` per avanzamento rapido (fast-forward, commit invariati).
+
+**Non modificati:** payoff, commissioni, arrotondamenti, classificazioni, soglie, solutore, regole dei ruleset,
+K_top / ADR-033, budget di 10 s, AC-F1-10, ADR-032. **C3** (intervento sul calcolo) **non applicato**.
+
+### 10.1 Commit
+
+| Commit | Contenuto |
+|---|---|
+| `985cb20` | **C1** — `persist_batch()`: per ogni mercato le valutazioni sono scritte in blocco dopo il ciclo di valutazione, nello stesso ordine (opportunità nuove, decisioni, `decision_input`, `arb_evaluation`, `arb_leg`, `arb_scenario_result`, aggiornamento delle opportunità EXPIRED). INSERT con `RETURNING` ordinato per parametro: ID identici all'inserimento riga per riga. `DecisionRecorder.values()` calcola gli stessi campi di `record()`; impronta dell'ambiente calcolata una volta per lotto (valore identico). Test di equivalenza nel repository. |
+| `c41e25a` | **C2** — `render_nulls` sulle INSERT in blocco: una sola INSERT multi-riga per tabella. Statement per ciclo su PostgreSQL: 2.368 → 341 (C1) → 23. |
+| `86b00fb` | **I2** — solo CI: `.github/scripts/runner_info.py` registra modello CPU, vCPU, frequenza, steal/iowait del runner nei job `sqlite` e `postgres`; non fa mai fallire un job. |
+
+Transazione unica, `check_budget()` prima di ogni valutazione e prima del commit e rollback di ADR-032
+sono invariati. La persistenza resta dentro la fase misurata: nessuna parte esclusa dal budget.
+
+### 10.2 Equivalenza funzionale
+
+| Verifica | Esito |
+|---|---|
+| Dump completo di 40 tabelle (ordinate per chiave primaria), `716804e` contro C1 e contro C2, SQLite e PostgreSQL, 4 carichi (148.671 / 106.028 / 8.109 / 7.447 righe) | 16/16 identici, 0 differenze |
+| R1 ricostruita su tutte le valutazioni (2.592 / 1.334 / 278 / 254) | identica, 0 differenze |
+| `run_audit` | ok, identico |
+| `tests/integration/test_persist_batch_equivalence.py` | copia della `persist` di `716804e` (`tests/persist_legacy.py`) contro la produzione: snapshot, R1 e audit identici su 4 carichi × backend; un'inversione deliberata dell'ordine delle decisioni viene rilevata |
+| Digest di determinismo | `rich` = `dccd82154d9d…715ad66c` (278), `rich_mixed_rulesets` = `f80f1d03508a…c188a5fe8c` (254): invariati, uguali su 3.11/3.12/3.13 × SQLite/PostgreSQL |
+
+Colonne escluse dal confronto: solo valori volatili non di risultato (tempi in `cycle_phase_metric.metrics`,
+owner e orari del lease).
+
+### 10.3 Prestazioni
+
+Locale (Python 3.13, PostgreSQL 16, profilo di riferimento, 6 esecuzioni × 5 cicli misurati per versione,
+versioni alternate):
+
+| Versione | Backend | Mediana | p90 | Massimo | persist (mediana) |
+|---|---|---|---|---|---|
+| `716804e` | PostgreSQL | 5,19 s | 5,89 s | 6,26 s | 3,21 s |
+| C1 + C2 | PostgreSQL | 2,59 s | 2,78 s | 2,96 s | 0,74 s |
+| `716804e` | SQLite | 3,79 s | 4,33 s | 4,53 s | 1,86 s |
+| C1 + C2 | SQLite | 2,18 s | 2,43 s | 2,48 s | 0,35 s |
+
+CI, run `47543408433` su `86b00fb`, PostgreSQL riferimento (3 tentativi del job `postgres`):
+
+| Tentativo | Runner (I2) | Mediana | Massimo | % budget |
+|---|---|---|---|---|
+| 1 | Xeon 6975P-C, 3,90 GHz | 3,32 s | 3,67 s | 37% |
+| 2 | Xeon Platinum 8573C, 3,0–3,1 GHz | 4,27 s | 5,15 s | 52% |
+| 3 | Xeon 6975P-C, 3,89–3,92 GHz | 3,16 s | 3,53 s | 35% |
+
+Prima dell'ottimizzazione il massimo PostgreSQL in CI era tra 6,97 s e oltre 10 s (run fallita).
+Il controllo di regressione segnala −32…−54% rispetto al riferimento registrato (7,63 s, non aggiornato).
+SQLite 3.11, prima in REGRESSION, è OK (4,24 / 4,68 s).
+
+Dopo C2 il tempo residuo è dominato dal calcolo esatto (`evaluate`, circa 62% della fase), non toccato.
+Rapporto completo: F1_PERFORMANCE_OPTIMIZATION_REPORT (consegnato all'utente).
+
+### 10.4 Limiti
+
+- Sui runner lenti il massimo può superare 5 s (5,15 s su 1 dei 3 campioni), restando al 52% del budget.
+- 3 campioni CI: la variabilità dei runner standard (P7) resta; I2 la rende misurabile.
+- `tests/performance/perf_baseline.json` non aggiornato (decisione dell'utente).
