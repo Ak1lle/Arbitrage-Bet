@@ -316,7 +316,23 @@ Su PostgreSQL la voce dominante è la scrittura (persistenza di valutazioni, gam
 | `ruff check src tests` | pulito |
 | Ricostruzione R1 da CLI (`fq arb --cycles 2 --verify`) | SQLite: 725 valutazioni, **0 differenze**; PostgreSQL: 725 valutazioni, **0 differenze**; classi identiche; `fq audit` ok su entrambi |
 | Determinismo (scenario ricco) | digest `dccd82154d9d…ad66c`, 278 valutazioni, identico su SQLite e PostgreSQL (3.13) e uguale a quello registrato prima della chiusura |
-| CI | §8.5-bis |
+| CI, run `47514286063` sul commit `ac7d8b0` | **tutti i job verdi**: `lint`; `sqlite` 3.11 / 3.12 / 3.13 con 935 passati e 1 saltato ciascuno; `postgres` con 1.107 passati e 1 saltato; smoke `fq arb --verify` con 725 valutazioni e 0 differenze R1 in tutti e quattro i job; `determinism` con un digest unico su 3.11, 3.12, 3.13 × SQLite e PostgreSQL |
+
+Controllo delle prestazioni nella CI `47514286063` (massimo; scomposizione in mediane):
+
+| Backend/Python | Mediana | Massimo | Riferimento | Δ | Budget | Letture | Valutazioni | Scritture | Esito |
+|---|---|---|---|---|---|---|---|---|---|
+| postgresql/3.12 | 7,62 s | 7,96 s | 7,63 s | +4% | 80% | 0,24 s | 2,44 s | 4,90 s | OK (soglia NEAR_BUDGET 8 s) |
+| sqlite/3.11 | 7,39 s | 7,83 s | 5,39 s | +45% | 78% | 0,34 s | 4,20 s | 2,78 s | **REGRESSION** (avviso) |
+| sqlite/3.12 (job sqlite) | 5,02 s | 5,84 s | 7,14 s | −18% | 58% | 0,27 s | 2,38 s | 2,34 s | OK |
+| sqlite/3.12 (job postgres) | 3,68 s | 4,01 s | 7,14 s | −44% | 40% | 0,19 s | 1,75 s | 1,62 s | OK |
+| sqlite/3.13 | 4,08 s | 4,52 s | 5,77 s | −22% | 45% | 0,23 s | 1,97 s | 1,97 s | OK |
+
+Lettura: il codice del motore non è cambiato e il digest è identico. L'avviso su sqlite/3.11 viene
+dalle valutazioni pure (4,20 s contro circa 2 s negli altri job), cioè con ogni probabilità da un
+runner più lento (P7), non da una regressione del codice. Il controllo ha comunque reso l'avviso
+visibile, come richiesto. Su PostgreSQL il massimo è 7,96 s (80% del budget, margine 2,0 s) e la
+scrittura pesa circa il 64% della mediana.
 
 ### 8.6 Punti aperti dopo la chiusura
 
