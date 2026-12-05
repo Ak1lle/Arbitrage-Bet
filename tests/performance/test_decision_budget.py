@@ -80,7 +80,10 @@ def test_decision_phase_performance(db):
                "combinations": [r["combinations"] for r in measured],
                "open_reevaluated": [r["open_reevaluated"] for r in measured],
                "programs": [r["programs"] for r in measured], "pivots": [r["pivots"] for r in measured],
-               "candidates": [r["candidates"] for r in measured], "by_class": [r["by_class"] for r in measured]}
+               "candidates": [r["candidates"] for r in measured], "by_class": [r["by_class"] for r in measured],
+               # scomposizione (mediane): letture, valutazioni pure, scritture, commit
+               "breakdown_median_s": {k: statistics.median(r[k] for r in measured)
+                                      for k in ("read_s", "evaluate_s", "persist_s", "commit_s")}}
     out_path = os.environ.get("FQ_PERF_OUT")
     if out_path:
         with open(out_path, "a", encoding="utf-8") as f:

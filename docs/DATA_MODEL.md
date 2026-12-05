@@ -1,7 +1,13 @@
-# Schema dati — v0.2.1
+# Schema dati — v0.2.2
 
-Data: 2026-12-04. Schema **di progetto**: nessuna migrazione è ancora scritta. Tipi indicati in forma
-logica; la traduzione per SQLite/PostgreSQL è al §10.
+Data: 2026-12-05 (v0.2.1: 2026-12-04). Tipi indicati in forma logica; la traduzione per
+SQLite/PostgreSQL è al §10.
+
+**Stato**: le tabelle F0 sono migrate da `0001` (F0 approvata). Le tabelle di configurazione dei
+bookmaker e dell'arbitraggio (§2 e §6) sono migrate da `0002_f1_arbitrage` (F1 in revisione) e
+descritte qui **come implementate** (F1_PLAN rev. 3 §6, ADR-011, 012, 013, 022, 029, 030). Le
+tabelle delle fasi successive (§7–§8, consegna in §9) restano di progetto. In caso di differenza
+prevale lo schema migrato, verificato dal test di confronto tra migrazione e metadati.
 
 ## 1. Convenzioni
 
@@ -40,15 +46,21 @@ logica; la traduzione per SQLite/PostgreSQL è al §10.
 | `competition` | id, code, name, country, kind (LEAGUE/CUP), active | ADR-002 |
 | `team` | id, canonical_name, country | nessuna creazione implicita |
 | `team_alias` | team_id, alias_normalized, source_id, method (EXACT/MANUAL/FUZZY), confidence, valid_from, valid_to | |
-| `bookmaker` | id, code, name, kind (BOOKMAKER/EXCHANGE), stake_step, stake_step_status (KNOWN/UNKNOWN), min_stake, min_stake_status | identità e parametri tecnici |
-| `bookmaker_license` | id, bookmaker_id, regulator (ADM), license_number, status (VERIFIED_ACTIVE/VERIFIED_INACTIVE/NOT_LICENSED/UNVERIFIED), verified_at, verified_by, source_doc, valid_from, valid_to | ADR-013, dimensione 1 |
-| `bookmaker_role` | id, bookmaker_id, role (PLAYABLE/REFERENCE/DISABLED), valid_from, valid_to, set_by, config_version_id | dimensione 2; PLAYABLE solo con licenza VERIFIED_ACTIVE valida nello stesso periodo (verificato all'inserimento e in audit) |
-| `bookmaker_operational_note` | id, bookmaker_id, availability (UNKNOWN/NO_KNOWN_LIMITATION/LIMITED/UNAVAILABLE), scope (es. mercati, importi), note, source (USER_DECLARED), declared_at, valid_from, valid_to | dimensione 3; default UNKNOWN in assenza di righe; nessun dato di conto |
+| `bookmaker` | id, code (UNIQUE), name, kind (BOOKMAKER/EXCHANGE), **nature** (colonna calcolata: `SIMULATED` se `code` inizia con `SIM_`, altrimenti `REAL`), stake_step, stake_step_status, min_stake, min_stake_status | identità; `stake_step` / `min_stake` (F0) **non** sono letti dal motore F1, che usa `bookmaker_capacity` |
+| `bookmaker_capacity` | id, bookmaker_id, kind (STAKE_STEP/MIN_STAKE/MAX_STAKE), value (decimal, NULL ⇔ UNKNOWN), denomination (`SIM_UNITS` o codice valuta, NULL ⇔ value NULL), status (KNOWN/UNKNOWN), source, valid_from, created_at | ADR-022, M7: vincoli separati, nessun default; CHECK `value > 0`; append-only |
+| `bookmaker_license` | id, bookmaker_id, **regime** (ADM/SIMULATION), status (VERIFIED_ACTIVE/VERIFIED_INACTIVE/NOT_LICENSED/UNVERIFIED/SIMULATED_ACTIVE), verified_at, verified_by, document_ref, source, valid_from, created_at | ADR-013, dimensione 1; CHECK: SIMULATION ⇔ SIMULATED_ACTIVE, ADM ⇔ stati `VERIFIED_*`/NOT_LICENSED/UNVERIFIED; `VERIFIED_*` richiede verified_at, verified_by, document_ref; trigger `trg_bookmaker_license_regime`: regime SIMULATION solo per bookmaker `nature = SIMULATED`, ADM solo per `REAL`; append-only |
+| `bookmaker_role` | id, bookmaker_id, role (PLAYABLE/REFERENCE/DISABLED), reason, valid_from, created_at | dimensione 2; trigger `trg_bookmaker_role_playable`: PLAYABLE solo se l'ultima licenza con `valid_from ≤` quello del ruolo è VERIFIED_ACTIVE o SIMULATED_ACTIVE; append-only |
+| `bookmaker_operational_note` | id, bookmaker_id, availability (UNKNOWN/AVAILABLE/LIMITED/UNAVAILABLE), declared_by, note, valid_from, created_at | dimensione 3; UNKNOWN in assenza di righe; nessun dato di conto; append-only |
 | `source` | id, code, kind, approval_status (PROPOSED/APPROVED/REVOKED), approved_at, approved_by, terms_url | ADR-006; nessuna fonte reale APPROVED oggi |
-| `market_def` | code, type, period, has_line, enabled, enabled_at, enable_criteria_ref | ADR-004 |
-| `settlement_ruleset` | id, bookmaker_id, market_type, version, rules (json: periodo, supplementari, rinvio, abbandono, push), irregular_scenarios (json), valid_from, valid_to, source_doc, verification_status | ADR-011 |
-| `fee_schedule` | id, bookmaker_id, operation (BACK/LAY), basis (WINNINGS_PER_BET/NET_MARKET_WINNINGS/STAKE/NONE), rate, min_fee, valid_from, valid_to, source_doc, verification_status | ADR-012 |
-| `config_version` | id, hash, content (json canonico), created_at | soglie e parametri usati dalle decisioni |
+| `market_def` | id, market (MATCH_1X2/OVER_UNDER/BTTS/ASIAN_HANDICAP/DOUBLE_CHANCE/DRAW_NO_BET), period (FT_REGULAR/FIRST_HALF), enabled | ADR-004; UNIQUE(market, period); 12 righe, abilitata solo MATCH_1X2 / FT_REGULAR |
+| `settlement_ruleset` | id, code, bookmaker_id, market, period, verification_status (SIMULATION/VERIFIED/UNVERIFIED), extra_time_included, postponement_rule, postponement_deadline_hours, abandonment_rule, abandonment_threshold_minutes, push_rule, source, valid_from, created_at | ADR-011; campi di regola nulli ⇒ ruleset incompleto ⇒ `RULESET = UNKNOWN`; equivalenza = identità stretta della forma canonica; append-only |
+| `fee_schedule` | id, code, bookmaker_id, side (BACK/LAY), market, period, basis (WINNINGS_PER_BET/NET_MARKET_WINNINGS/STAKE/NONE), rate, stake_fee_on_void (CHARGED/REFUNDED, obbligatorio con STAKE), min_fee, verification_status, source, valid_from, created_at | ADR-012; CHECK `0 ≤ rate ≤ 1`, `min_fee ≥ 0`; campo obbligatorio mancante ⇒ `FEES = UNKNOWN`; append-only |
+| `config_version` | id, hash (UNIQUE), content (json canonico), created_at | per F1: soglie `f1_hypothesis` marcate `UNCALIBRATED_HYPOTHESIS`, configurazione dei bookmaker letta a `decision_at`, `unit_values` |
+
+**Lettura point-in-time della configurazione** (F1): per ogni (bookmaker, chiave) vale l'ultima riga
+con `valid_from ≤ decision_at` e `created_at ≤ decision_at`, a parità l'`id` maggiore. Una modifica è
+una nuova riga (tabelle append-only, nessun `valid_to`). Nessuna riga ⇒ valore assente (UNKNOWN), mai
+un default.
 
 ## 3. Ingestione
 
@@ -98,10 +110,17 @@ e architettura CPU, libreria BLAS, numero di thread, versione del codice.
 
 | Tabella | Colonne principali | Note |
 |---|---|---|
-| `arb_opportunity` | id, event_id, market_family, line, opportunity_key (hash di evento, copertura, bookmaker, selezioni e lati), first_seen_at, last_seen_at, current_class, expired_at, expiry_reason | un'istanza per apparizione continua |
-| `arb_evaluation` | id, opportunity_id, decision_id, decision_at, **engine** (SIMPLIFIED_ALL_BACK/GENERAL_PAYOFF), **s_gross** (decimal, NULL se motore generale), **gross_min_profit**, **gross_positive** (bool), **net_min_profit**, **net_positive** (bool), net_roi, capital_units (K), total_stake_target (T), class (THEORETICAL/VALIDATED/SUSPICIOUS/EXPIRED), **class_reason**, checks (json: nome → PASS/WARN/FAIL/UNKNOWN + dettaglio), flags (json), residual_risks (json), coverage_status (COMPLETE/UNKNOWN/INCOMPLETE), rounding (json: candidati valutati, combinazione scelta), max_leg_time_gap_s, nature_composition | immutabile; `CHECK (class NOT IN ('VALIDATED','SUSPICIOUS') OR (gross_positive AND net_positive))` |
-| `arb_leg` | evaluation_id, leg_index, quote_fact_uid (FK fact_registry), bookmaker_id, selection, side (BACK/LAY), odds, effective_odds (NULL nel motore generale), stake_units, liability_units (0 per BACK), fee_schedule_id, settlement_ruleset_id, bookmaker_role_id, bookmaker_operational_note_id | storico per gamba |
-| `arb_scenario_result` | evaluation_id, scenario_code, scenario_set (MAIN/IRREGULAR), payoff_by_leg (json), fees (decimal), profit (decimal) | profitto netto per scenario; il minimo su MAIN = net_min_profit |
+| `arb_opportunity` | id, opportunity_key (SHA-256 canonico di evento, mercato, periodo, struttura e gambe ordinate come (bookmaker, selezione, lato)), event_id, market, period, structure (S_A/S_B), status (OPEN/EXPIRED), context (SIMULATION), legs (json), opened_at, expired_at | un'istanza per apparizione continua; indice UNIQUE parziale su `opportunity_key` con `status = 'OPEN'` (al più un'istanza aperta per chiave); CHECK `context = 'SIMULATION'`, `(status = 'EXPIRED') = (expired_at IS NOT NULL)`; unica tabella F1 aggiornabile (OPEN → EXPIRED) |
+| `arb_evaluation` | id, decision_id (UNIQUE), opportunity_id, cycle_id, decision_at, structure, context, real_world_eligible, gross_positive, gross_t (razionale esatto `p/q`), net_positive, net_t (ottimo continuo `p/q`), net_min_profit (`P̂_min` su puntate arrotondate), capital_units (`K̂`), total_stake_target (`T`), roi (`P̂_min / K̂`, `p/q`), class (THEORETICAL_ARB/VALIDATED_ARB/SUSPICIOUS_ARB/EXPIRED_ARB), class_reason, checks (json: nome → [esito, dettaglio]), flags (json), warnings (json), certificate (json: `t*`, `μ`, variabili duali `y` e `z` del programma netto, verificati in razionali esatti), rounding (json: tutti i candidati con `K̂`, `P̂_min`, motivo di esclusione, scelto), candidates_excluded_by_k_top, open_instance_before, missing_slots (json), payload_hash, created_at | append-only; una `decision` R1 per valutazione, il cui `output_payload` è il JSON canonico della valutazione. CHECK: `context = 'SIMULATION'`; `real_world_eligible IS FALSE`; classe VALIDATED/SUSPICIOUS ⇒ `gross_positive AND net_positive`; `capital_units <= total_stake_target`; `total_stake_target = 100`; `(net_min_profit IS NULL) = (capital_units IS NULL)` |
+| `arb_leg` | id, evaluation_id, leg_index, fact_uid (FK fact_registry, versione esatta della quota), bookmaker_id, selection, side (BACK/LAY), odds (nominale), stake_continuous (`p/q`), stake (arrotondata), liability, fee_schedule_code, ruleset_code, stake_step_status, min_stake_status | UNIQUE(evaluation_id, leg_index); append-only. La quota effettiva (ordinamento di `K_top`) non è una colonna e non entra mai nei payoff: per le BACK con commissione sulla vincita è riportata solo nel payload (`effective_odds`) a titolo informativo, per le LAY è `null` |
+| `arb_scenario_result` | id, evaluation_id, scenario, kind (MAIN/IRREGULAR), gross (`G`), fee_op (`F_op`), fee_mkt (`F_mkt`), net (`N`) | UNIQUE(evaluation_id, scenario); valori sulle puntate arrotondate; il minimo di `net` su MAIN = `net_min_profit`; append-only |
+| `cycle_phase_metric` | id, cycle_id, phase, metrics (json: conteggi di quote, righe di storico, combinazioni, programmi, pivot, candidati, classi, tempo), created_at | M15; salvata nella transazione della fase; append-only |
+
+**Lineage F1.** Input della `decision` di una valutazione: `LEG_i` (versioni esatte delle quote, in
+ordine canonico), `EVENT_STATE`, `CONS_j` (quote di consenso), `JUMP_j` (riferimenti per il salto di
+quota); la configurazione dei bookmaker (ruleset, fee, capacità, licenza, ruolo, disponibilità) e le
+soglie sono nella `config_version` referenziata. La ricostruzione R1 (`arbitrage/rebuild.py`) rilegge
+questi elementi e confronta byte per byte il JSON canonico.
 
 ## 7. Segnali e valutazione
 
@@ -179,3 +198,8 @@ granularità intragiornaliera; usabili per addestramento a granularità giornali
 - `decision_input (decision_id)`, `decision_input (fact_uid)`
 - `fact_registry (fact_table, fact_uid)`
 - `delivery (status, next_attempt_at)`
+- F1, lettura point-in-time della configurazione: `settlement_ruleset (bookmaker_id, market, period, valid_from, id)`,
+  `fee_schedule (bookmaker_id, side, market, period, valid_from, id)`, `bookmaker_capacity (bookmaker_id, kind, valid_from, id)`,
+  `bookmaker_license / bookmaker_role / bookmaker_operational_note (bookmaker_id, valid_from, id)`
+- F1, opportunità: `arb_opportunity (opportunity_key) WHERE status = 'OPEN'` (UNIQUE), `arb_opportunity (opportunity_key, id)`,
+  `arb_evaluation (opportunity_id, decision_at, id)`

@@ -1,0 +1,12 @@
+{
+  "_source": "misure CI riportate in docs/F1_REPORT.md (run 47506798326, commit dd4d9b1), runner ubuntu-24.04 standard; test tests/performance/test_decision_budget.py::test_decision_phase_performance, 1 ciclo di riscaldamento + 5 misurati",
+  "budget_s": 10.0,
+  "near_budget_ratio": 0.8,
+  "regression_ratio": 1.2,
+  "entries": {
+    "postgresql/3.12": {"median_s": 7.52, "max_s": 7.63},
+    "sqlite/3.11": {"median_s": 4.90, "max_s": 5.39},
+    "sqlite/3.12": {"median_s": 6.46, "max_s": 7.14},
+    "sqlite/3.13": {"median_s": 4.94, "max_s": 5.77}
+  }
+}

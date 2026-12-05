@@ -86,6 +86,11 @@ class PhaseReport:
     candidates: int = 0
     by_class: dict[str, int] = field(default_factory=dict)
     elapsed_s: float = 0.0  # fino a prima del commit (il chiamante misura anche il commit)
+    # Scomposizione del tempo (solo osservabilità, ADR-032): letture point-in-time e formazione del lavoro,
+    # valutazioni pure, scritture (persist e flush). Nessun effetto su valutazioni, payload o lineage.
+    read_s: float = 0.0
+    evaluate_s: float = 0.0
+    persist_s: float = 0.0
 
     def as_dict(self) -> dict:
         return asdict(self)
@@ -230,6 +235,7 @@ def decide(session: Session, decision_at: datetime, *, thresholds: Thresholds | 
         if elapsed > budget:
             raise DecisionBudgetExceeded(elapsed, budget)
 
+    t_read = t0
     bookmakers = {b.id: b.code for b in session.scalars(select(Bookmaker))}
     bookmaker_ids = {code: bid for bid, code in bookmakers.items()}
     repo = PointInTimeRepository(session)
@@ -285,9 +291,14 @@ def decide(session: Session, decision_at: datetime, *, thresholds: Thresholds | 
                     consensus_for(c.legs, pool), jump_refs_for(c.legs, refs), False, ()), c.excluded_by_k_top, None))
                 report.combinations += 1
 
+        t_work = timer()
+        report.read_s += t_work - t_read
         for item in work:
             check_budget()
+            t_a = timer()
             ev = evaluate(item.inp)
+            t_b = timer()
+            report.evaluate_s += t_b - t_a
             if ev is None:
                 continue
             report.programs += ev.programs
@@ -301,8 +312,12 @@ def decide(session: Session, decision_at: datetime, *, thresholds: Thresholds | 
                 report.opened += 1
             if ev.arb_class == ArbClass.EXPIRED_ARB:
                 report.expired += 1
+            report.persist_s += timer() - t_b
+        t_read = timer()
     check_budget()
     report.elapsed_s = round(timer() - t0, 6)
+    report.read_s, report.evaluate_s, report.persist_s = (round(report.read_s, 6), round(report.evaluate_s, 6),
+                                                          round(report.persist_s, 6))
     if cycle is not None:
         session.add(CyclePhaseMetric(cycle_id=cycle[0], phase=PHASE_NAME, metrics=report.as_dict(),
                                      created_at=created_at))
@@ -324,6 +339,7 @@ def arb_phase(thresholds: Thresholds | None = None, *, unit_values: dict[str, st
                          timer=timer, start=start)
         out = rep.as_dict()
         out["elapsed_with_commit_s"] = round(timer() - start, 6)
+        out["commit_s"] = round(out["elapsed_with_commit_s"] - out["elapsed_s"], 6)
         return out
 
     return phase

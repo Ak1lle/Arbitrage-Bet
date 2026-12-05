@@ -1,6 +1,10 @@
 # FOOTBALL QUANT — Architettura tecnica e piano di sviluppo
 
-Versione: **0.2.1 (proposta, in attesa di approvazione)** · Data: 2026-12-04 · Sostituisce: v0.2
+Versione: **0.2.2** · Data: 2026-12-05 · Sostituisce: v0.2.1
+
+> v0.2.2 è un **allineamento documentale**: riporta nel testo le decisioni già accettate in
+> [F1_PLAN.md](F1_PLAN.md) rev. 3 e negli ADR rev. 0.2.3–0.2.4 (ADR-022, 024, 028–032) e descrive il
+> comportamento implementato in F1. Non introduce nuove decisioni architetturali (§12.1).
 
 > Il sistema analizza, stima e segnala. **Non** piazza scommesse, **non** si collega a conti di
 > gioco, **non** gestisce denaro. Ogni importo mostrato è espresso in **unità teoriche**.
@@ -28,9 +32,14 @@ Documenti collegati (parte integrante della v0.2.1):
 - Il prototipo è trattato come *spike* (ADR-021); il suo codice potrà essere riusato solo dopo
   l'adeguamento e il superamento dei criteri di accettazione v0.2.1. Proposta (non decisa) sul
   destino della PR #1: ADR-026.
-- Questa revisione non contiene codice applicativo. Nessun test v0.2/v0.2.1 è stato scritto né
-  eseguito: tutti i test citati sono **pianificati**. Gli esempi numerici delle appendici A e B sono
-  stati ricontrollati con un calcolo aritmetico a parte (Decimal ad alta precisione), non con test del sistema.
+- **F0** (fondamenta) è implementata e approvata: report in [F0_REPORT.md](F0_REPORT.md).
+- **F1** (arbitraggio 1X2 su dati simulati, piano [F1_PLAN.md](F1_PLAN.md) rev. 3) è implementata sul
+  branch `claude/f1-arbitrage` ed è **in revisione**: report in [F1_REPORT.md](F1_REPORT.md). F2 non è
+  iniziata.
+- I test citati in questo documento come eseguiti sono quelli elencati nei report F0 e F1, con i
+  relativi esiti di CI; gli altri restano pianificati. Gli esempi dell'Appendice A (A1–A4, A5 corretto
+  come E5) sono riprodotti da `tests/unit/test_examples_f1.py`; l'Appendice B è verificata solo con un
+  calcolo aritmetico a parte (Statistical Engine non iniziato).
 
 ---
 
@@ -347,7 +356,14 @@ margine lordo = 1 − S        ROI lordo = 1/S − 1        s_i = T · (1/o_i) /
 
 Con commissione `c_i` sulla vincita: `o'_i = 1 + (o_i − 1)(1 − c_i)`, `S_net = Σ 1/o'_i`.
 In ogni altro caso si usa il motore generale. Il motore semplificato è un caso particolare del
-generale: i due devono coincidere dove entrambi si applicano (property test).
+generale: i due coincidono **esattamente** dove entrambi si applicano (property test P2).
+
+*Implementazione F1* (`arbitrage/simple.py`, ADR-030): il motore semplificato accetta solo tre BACK su
+H, D, A distinti con esiti WIN/LOSS e commissioni `NONE`, `WINNINGS_PER_BET` o `NET_MARKET_WINNINGS`
+con una sola gamba per gruppo; fuori da queste condizioni solleva un errore (nessun risultato
+parziale). Nella fase decisionale il **lordo** della struttura S-A è calcolato in forma chiusa
+(`t*_lordo = T (1/S − 1)`, razionali esatti); il lordo di S-B e **ogni netto** sono calcolati dal
+motore generale (§3.3.3).
 
 **3.3.3 Motore generale (matrice dei payoff BACK/LAY).** Per ogni gamba `j` con quota `o_j` e
 puntata `s_j ≥ 0` (per una LAY, `s_j` è la puntata del giocatore accettata):
@@ -370,29 +386,56 @@ puntata `s_j ≥ 0` (per una LAY, `s_j` è la puntata del giocatore accettata):
   - fee sconosciuta → controllo `FEES = UNKNOWN` (bloccante).
 - **Profitto netto per scenario**: `P(ω) = Σ_j π_j(ω) − Σ fee(ω) − costi fissi noti`.
 - **Profitto minimo**: `P_min = min_{ω ∈ Ω_main} P(ω)`; **ROI netto** = `P_min / K`.
+- Base `STAKE`: `fee_j = c_j · s_j`, con regola obbligatoria `stake_fee_on_void` (CHARGED/REFUNDED)
+  negli scenari VOID; `NONE`: nessuna commissione. `min_fee > 0` non è lineare: è ignorata dal
+  solutore e applicata nel ricalcolo esatto (flag `MIN_FEE_APPLIED` se cambia il risultato).
 - **Puntate ottime**: programma lineare `max t` con `P(ω) ≥ t ∀ω ∈ Ω_main`,
-  `fee ≥ c·(somma dei payoff della base)`, `fee ≥ 0`, `K = T`, `s ≥ 0`. Il solutore lavora in
-  virgola mobile (R2); le puntate risultanti sono convertite in Decimal, arrotondate (§3.3.4) e
-  **tutti i profitti vengono ricalcolati in Decimal** sulle puntate arrotondate (R1). Solo i valori
-  ricalcolati sono salvati e mostrati.
+  `fee ≥ c·(somma dei payoff della base)`, `fee ≥ 0`, `K = T`, `s ≥ 0` (formulazione primale e duale
+  in F1_PLAN §1.6–1.7). **Solutore interno in razionali esatti** (`fractions.Fraction`, ADR-028):
+  simplesso a due fasi con regola di Bland, secondo stadio a `t = t*` fissato che massimizza
+  `Σ_{Ω_main} N(ω)`, limite di 500 pivot, **certificato primale-duale** verificato in razionali esatti
+  per ogni soluzione. Nessun float nei moduli del motore (test di architettura); le decisioni F1 sono
+  quindi **R1**. INFEASIBLE, UNBOUNDED, ITERATION_LIMIT o certificato non verificato ⇒
+  `SOLVER = UNKNOWN` ⇒ nessuna nuova opportunità (un'istanza aperta riceve THEORETICAL /
+  `CHECK_UNKNOWN`). Una gamba con puntata ottima nulla ⇒ struttura non realizzata ⇒ nessuna
+  opportunità.
+- Le puntate continue sono arrotondate (§3.3.4) e **tutti i profitti vengono ricalcolati in
+  razionali esatti** sulle puntate arrotondate; si salvano in Decimal canonico solo i valori
+  ricalcolati.
 - **Profitto lordo** = stesso calcolo con commissioni e costi a zero e puntate non arrotondate
   (per il motore semplificato coincide con `S < 1`).
 - Una LAY da sola nel proprio mercato dell'exchange equivale a una BACK sull'esito complementare con
   quota `o/(o−1)` e commissione sulla vincita: identità verificata da property test (esempio A3).
 
-**3.3.4 Arrotondamenti.** Passo di puntata e puntata minima per bookmaker presi dalla configurazione
-(fonte e stato di verifica registrati); se ignoti, passo 0,01 unità e controllo `ROUNDING = WARN`.
-Le puntate vengono arrotondate cercando tra le combinazioni per difetto/eccesso (2^n candidati, n
-gambe ≤ 4 nella fase 1X2) quella con il massimo profitto netto minimo; se nessuna combinazione ha
-profitto netto minimo > 0, il controllo `NET_PROFIT` fallisce. Mai un profitto calcolato su puntate
-non arrotondate viene presentato come netto.
+**3.3.4 Arrotondamenti e capitale massimo** (F1_PLAN §1.9, ADR-022, ADR-024, ADR-029).
+Passo `δ_j` e minimo `m_j` di ogni gamba sono letti da `bookmaker_capacity` (valore, denominazione,
+stato e fonte), point-in-time a `decision_at`. **Nessun default numerico**:
+- passo UNKNOWN ⇒ nessun arrotondamento; `ROUNDING = UNKNOWN` e `NET_PROFIT = UNKNOWN`;
+- minimo UNKNOWN ⇒ arrotondamento sul passo noto senza filtro di minimo; `MIN_STAKE = UNKNOWN`;
+- in entrambi i casi la classe è al massimo THEORETICAL, mai VALIDATED né SUSPICIOUS.
+
+Procedura, interamente in razionali esatti:
+1. candidati `C = Π_j {⌊s*_j/δ_j⌋ δ_j, ⌈s*_j/δ_j⌉ δ_j}` senza duplicati (`|C| ≤ 2³ = 8` con S-A/S-B;
+   guardia `ROUNDING = UNKNOWN` oltre 6 gambe, irraggiungibile in F1);
+2. capitale esatto `K̂ = Σ_BACK ŝ_j + Σ_LAY ŝ_j (o_j − 1)`;
+3. esclusioni registrate: `K̂ > T` ⇒ `CAPITAL_EXCEEDED`; `ŝ_j = 0` ⇒ `STRUCTURE_NOT_REALIZED`;
+   `0 < ŝ_j < m_j` (minimo noto) ⇒ `BELOW_MIN_STAKE`;
+4. profitto `N̂(ω)` ricalcolato in ogni scenario (MAIN e IRREGULAR), `P̂_min` su `Ω_main`;
+5. scelta: `P̂_min` massimo; a parità `K̂` minore, poi ordine lessicografico delle puntate;
+6. nessun candidato ammissibile ⇒ `NET_PROFIT = FAIL` (e `MIN_STAKE` / `CAPITAL = FAIL` secondo la causa).
+
+Il candidato "tutto per difetto" ha sempre `K̂ ≤ T`; ogni valore salvato ha `K̂ ≤ T` (verificato
+anche dal vincolo CHECK `capital_units <= total_stake_target`); `T = 100` non viene mai modificato.
+Sono salvati tutti i candidati con `K̂`, `P̂_min` e motivo di esclusione. `net_positive ⇔ P̂_min > 0`.
+Mai un profitto calcolato su puntate non arrotondate viene presentato come netto. Limite dichiarato:
+`C` è l'intorno a reticolo dell'ottimo continuo, non la griglia intera (effetto solo conservativo).
 
 **3.3.5 Classificazione lordo/netto** (ADR-010, revisionato). Quattro grandezze distinte:
 
 | Grandezza | Definizione |
 |---|---|
 | Arbitraggio **lordo** (`gross_positive`) | Profitto minimo > 0 con quote grezze, senza commissioni, costi e arrotondamenti (all-BACK: `S < 1`) |
-| Profitto **netto** (`net_positive`) | `P_min > 0` dopo commissioni, costi e arrotondamenti (§3.3.3–3.3.4) |
+| Profitto **netto** (`net_positive`) | `P̂_min > 0` dopo commissioni, costi e arrotondamenti (§3.3.3–3.3.4); `NULL` se non calcolabile (es. passo UNKNOWN) |
 | Controlli bloccanti | Tutti PASS (elenco §3.3.6; `NET_PROFIT` è uno di essi) |
 | Indizi di anomalia | ≥ 1 flag di sospetto |
 
@@ -411,16 +454,35 @@ Conseguenza esplicita: **margine lordo positivo con profitto netto minimo ≤ 0 
 VALIDATED né SUSPICIOUS** (esempio A2). La soglia minima di ROI netto per notificare è una regola del
 Signal Engine (CANDIDATE → REJECTED, motivo `BELOW_THRESHOLD`), non una classe.
 
-**3.3.6 Controlli bloccanti**: identità dell'evento (confidenza), stato dell'evento, equivalenza di
-mercato e ruleset (ADR-011), copertura completa (§3.3.1), fee note (`FEES`), natura dei dati
-(politiche §2.5), freschezza alla fonte e della copia, **allineamento temporale** tra le gambe
-(massima distanza tra gli `observed_at`), scostamento d'orologio della fonte, disponibilità (nessuna
-gamba sospesa), ruolo PLAYABLE di ogni gamba e bookmaker non UNAVAILABLE, profitto netto
-(`NET_PROFIT`). Controlli non bloccanti (WARN): limiti ignoti (capacità "non nota", ADR-022),
-arrotondamento con passo ignoto, disponibilità operativa UNKNOWN o LIMITED. Esiti: PASS, WARN, FAIL, UNKNOWN.
+**3.3.6 Controlli** (implementati in `arbitrage/evaluate.py`, nome → esito PASS/WARN/FAIL/UNKNOWN):
+`IDENTITY`, `EVENT_STATE`, `RULESET` (identità stretta, ADR-011), `COVERAGE` (§3.3.1), `IRREGULAR`
+(profitto ≥ 0 negli scenari irregolari), `FEES`, `NATURE` (politiche §2.5), `FRESHNESS` (età alla
+fonte e della copia), `ALIGNMENT` (massima distanza tra gli `observed_at` delle gambe), `CLOCK_SKEW`,
+`AVAILABILITY` (nessuna gamba sospesa), `ROLE` (PLAYABLE), `LICENSE_REGIME` (ADR-013),
+`OPERATIONAL` (disponibilità dichiarata), `SOLVER`, `ROUNDING`, `CAPITAL`, `LIQUIDITY`, `LIMIT`,
+`MIN_STAKE`, `NET_PROFIT`. Un controllo assente vale UNKNOWN.
+- FAIL e UNKNOWN sono sempre bloccanti.
+- WARN è ammesso (non bloccante) solo per `LIQUIDITY` e `LIMIT` (valore non noto, ADR-022) e per
+  `OPERATIONAL` (disponibilità UNKNOWN o LIMITED). Ogni altro WARN è bloccante.
+- Passo e minimo ignoti **non** sono WARN: sono UNKNOWN bloccanti (§3.3.4).
 
-**Indizi di anomalia**: ROI netto oltre soglia, quota fuori consenso o lontana dal riferimento,
-un solo bookmaker a determinare il vantaggio, salto recente di quota.
+**Indizi di anomalia** (soglie in `config_version`, marcate `UNCALIBRATED_HYPOTHESIS`, ADR-031):
+`NET_ROI_ABOVE_THRESHOLD` (ROI netto > 5%), `ODDS_OUT_OF_CONSENSUS` (oltre il 20% dalla mediana di
+≥ 3 bookmaker), `SINGLE_OUTLIER_ADVANTAGE` (vantaggio da un solo bookmaker fuori consenso),
+`ODDS_JUMP` (salto > 15% in 10 minuti).
+
+**3.3.6-bis Pool e combinazioni** (F1_PLAN M9, `arbitrage/pool.py`). Prima di formare le
+combinazioni si escludono: bookmaker non PLAYABLE o UNAVAILABLE, natura diversa da SIMULATED, LAY su
+bookmaker non exchange, mercati disabilitati, eventi non pre-partita (le istanze aperte sono
+rivalutate a parte). Le combinazioni con ruleset **completi e diversi** non sono formate; un ruleset
+assente o incompleto non è escluso a monte e produce `RULESET = UNKNOWN`. Per ogni (selezione, lato)
+si tengono le migliori `K_top = 3` quote dell'intero pool dell'evento ordinate per **quota effettiva**
+(BACK `1 + (o − 1)(1 − c)`, più alta è migliore; LAY `1 + (o − 1)/(1 − c)`, più bassa è migliore;
+quota nominale se la commissione è ignota o non è sulla vincita), pareggi per (codice bookmaker,
+`fact_uid`). La quota effettiva serve **solo all'ordinamento**: payoff e profitto netto sono sempre
+calcolati dalla quota nominale e dalla fee schedule (§3.3.3). Il numero di quote escluse da `K_top`
+è salvato in `candidates_excluded_by_k_top`. Strutture ammesse: solo S-A e S-B (ADR-030); ogni altra
+è rifiutata con errore esplicito.
 
 **3.3.7 Linguaggio e rischi residui**: ogni opportunità mostra "teorico" e l'elenco dei rischi
 residui (variazione di quota tra le giocate, rifiuto o limitazione della puntata, annullamento per
@@ -428,8 +490,18 @@ errore palese, differenze di regolamento, sospensione, accessibilità del bookma
 Parole come "garantito", "sicuro", "certo" sono vietate nei testi (verificato da test).
 
 **3.3.8 Storico delle gambe**: ogni valutazione salva per ogni gamba il `fact_uid` della **versione
-esatta** della quota, lato, puntata, liability, quota effettiva, fee schedule e ruleset usati;
-l'opportunità conserva la sequenza delle valutazioni nel tempo.
+esatta** della quota, lato, quota nominale, puntata continua e arrotondata, liability, fee schedule,
+ruleset e stato di passo e minimo; l'opportunità conserva la sequenza delle valutazioni nel tempo.
+
+**3.3.9 Fase decisionale F1** (`arbitrage/phase.py`, ADR-032). Una sola transazione sotto lease con
+fencing: lettura point-in-time a `decision_at` (quote, stato dell'evento, configurazione dei
+bookmaker), formazione delle combinazioni, rivalutazione delle istanze aperte, valutazione e
+persistenza. Ogni valutazione è una `decision` R1 con input `LEG_i`, `EVENT_STATE`, `CONS_j`
+(consenso), `JUMP_j` (riferimenti per il salto) e la `config_version` (soglie, configurazione dei
+bookmaker, `unit_value`). Il budget di 10 s è controllato tra una combinazione e l'altra; se superato
+⇒ rollback dell'intera fase, nessuna valutazione salvata, ciclo FAILED `DECISION_BUDGET_EXCEEDED`.
+Contesto sempre `SIMULATION`, `real_world_eligible = false`; nessun segnale, evento di outbox o
+notifica in F1.
 
 ### 3.4 VALUE ENGINE (dopo lo Statistical Engine)
 - Quota equa `1/p`, `EV = p·o − 1` sul limite inferiore dell'intervallo di `p`.
@@ -527,7 +599,7 @@ con stato). Requisiti:
 
 ## 6. Struttura del repository
 
-Repository autonomo `Ak1lle/Arbitrage-Bet` (ADR-001). Struttura prevista:
+Repository autonomo `Ak1lle/Arbitrage-Bet` (ADR-001). Struttura (F0 e F1 implementati; le altre cartelle sono previste):
 
 ```
 migrations/                 Alembic (obbligatorio)
@@ -540,7 +612,8 @@ src/football_quant/
   ingestion/   pipeline, identità, quarantena, idempotenza
   markets/     MarketSpec, ruleset, scenari di liquidazione, equivalenza
   fees/        fee schedule per bookmaker, operazione e base
-  arbitrage/   motore semplificato, motore generale (payoff, LP), arrotondamenti, classificazione, validazione
+  arbitrage/   simple, lp (simplesso esatto + certificato), general, structures, rounding, capacity,
+               pool (K_top), evaluate (controlli, classificazione), opportunities, phase, rebuild (R1), profile
   signals/     ciclo di vita, versioni, transizioni
   evaluation/  esiti per gamba, persistenza, CLV
   notify/      outbox (F0), consegna e Telegram (F2)
@@ -555,13 +628,14 @@ tests/ unit/ property/ scenario/ contract/ leakage/ integration/ postgres/ archi
 |---|---|
 | Unit | formule, payoff BACK/LAY, liquidazione, equivalenza, fee, transizioni |
 | Property (hypothesis) | motore semplificato (ritorni uguali, segno di S, somma puntate), equivalenza semplificato ↔ generale, LAY ↔ BACK complementare, netto ≤ lordo, monotonia rispetto a commissioni e quote, invarianza all'ordine delle gambe, partizione degli scenari, `as_of` contro riferimento, invarianti della matrice dei punteggi e della coda |
-| Esempi a mano | Appendici A e B riprodotte esattamente (Decimal) |
+| Esempi a mano | Appendice A (A1–A4; A5 come E5) ed esempi E1–E11, E7u di F1_PLAN §2 riprodotti esattamente in razionali (F1); Appendice B in F6 |
 | Scenario | tabella di classificazione, casi limite (obsolete, sospese, skew, limiti, arrotondamenti) |
 | Contract | stessa suite per ogni provider, su risposte registrate |
 | **Leakage** | fatti futuri "avvelenati": output identici con e senza veleno; nessun input futuro accettato dal database |
 | Integrità | riferimenti orfani, tabella sbagliata, input futuro, UPDATE/DELETE su fatti: rifiutati dal database; audit a zero anomalie |
 | Concorrenza e crash | lease, heartbeat, scadenza, fencing di processi "zombie", recupero dopo crash, su SQLite **e** PostgreSQL |
-| Integration | ciclo completo su SQLite e PostgreSQL; outbox transazionale (F0); consegna con crash simulati (F2) |
+| Integration | ciclo completo su SQLite e PostgreSQL; outbox transazionale (F0); valutazioni identiche byte per byte tra backend e versioni di Python, ricostruzione R1 (F1); consegna con crash simulati (F2) |
+| Performance | fase decisionale F1 sul carico di riferimento M15: massimo ≤ 10 s; budget forzato a 0 ⇒ nessuna riga |
 | Architecture | i motori non importano modelli ORM dei fatti; nessun codice di esecuzione; nessun segreto |
 | Language | nessun termine di certezza; nessuna licenza presentata come garanzia |
 
@@ -583,7 +657,7 @@ Engine e CLV → **F8** News → **F9** produzione PostgreSQL → **F10** ML.
 
 ## 10. Decisioni
 
-- Registro: [ADR.md](ADR.md) (ADR-001 … ADR-027). ADR-026 e ADR-027 sono **proposte**.
+- Registro: [ADR.md](ADR.md) (ADR-001 … ADR-032). ADR-026 e ADR-027 sono **proposte**.
 - Criticità aperte: [OPEN_ISSUES.md](OPEN_ISSUES.md).
 
 ## 11. Divario tra prototipo (PR #1) e v0.2.1
@@ -600,7 +674,7 @@ Engine e CLV → **F8** News → **F9** produzione PostgreSQL → **F10** ML.
 | Commissioni | Un'aliquota sulla vincita per puntata | Fee schedule per operazione e base (per puntata, netto per mercato) |
 | Arrotondamenti | Assenti | Passo per bookmaker, ricerca tra combinazioni, ricalcolo in Decimal |
 | Bookmaker | Flag giocabile implicito | Licenza, ruolo, disponibilità dichiarata separati |
-| Numeri | float | Decimal (float solo nel solutore e nei modelli, poi rivalutazione) |
+| Numeri | float | Decimal / razionali esatti; nessun float nel motore di arbitraggio (ADR-028); float ammesso solo nei modelli statistici futuri (R2) |
 | Segnali | ACTIVE/UPDATED/REVOKED/EXPIRED | + CANDIDATE/REJECTED; versioni immutabili; CAS |
 | Valutazione | Assente | Esiti per gamba BACK/LAY, persistenza, CLV (value) |
 | Outbox | PENDING/SENT/DRY_RUN/FAILED | F0: outbox transazionale; F2: lease, UNCERTAIN senza reinvio automatico |
@@ -609,6 +683,19 @@ Engine e CLV → **F8** News → **F9** produzione PostgreSQL → **F10** ML.
 | Mercati | Tutti attivi | 1X2 attivo; gli altri disattivati fino alla validazione (ADR-004) |
 
 ## 12. Modifiche
+
+### 12.0 v0.2.1 → v0.2.2 (allineamento documentale, nessuna nuova decisione)
+1. §0: stato aggiornato (F0 approvata, F1 implementata e in revisione).
+2. §3.3.2: uso effettivo del motore semplificato (lordo S-A in forma chiusa; netti dal motore generale).
+3. §3.3.3: solutore in razionali esatti con certificato primale-duale al posto della virgola mobile
+   (ADR-028); base `STAKE` e `min_fee` descritte come implementate.
+4. §3.3.4: arrotondamento con capitale massimo `K̂ ≤ T` e passo/minimo ignoti ⇒ UNKNOWN, senza
+   default (F1_PLAN §1.9, ADR-022, ADR-024, ADR-029).
+5. §3.3.6: elenco dei controlli come implementato (`CAPITAL`, `MIN_STAKE`, `SOLVER`, `LICENSE_REGIME`,
+   `OPERATIONAL`); WARN ammesso solo per `LIQUIDITY`, `LIMIT`, `OPERATIONAL`; nuovo §3.3.6-bis (pool,
+   `K_top`, quota effettiva solo per l'ordinamento); nuovo §3.3.9 (fase decisionale).
+6. Appendice A5 sostituita dall'esito corretto di E5 (−0,10, THEORETICAL); +0,50 escluso perché `K̂ = 102 > T`.
+7. §6, §7, §10, §11 aggiornati alla struttura e ai test effettivi.
 
 ### 12.1 v0.2 → v0.2.1
 1. Arbitraggio: motore semplificato solo all-BACK; motore generale a matrice di payoff con LAY,
@@ -636,7 +723,7 @@ PostgreSQL in CI; piano con arbitraggio 1X2 prima dei motori statistici.
 ## Appendice A — Esempi di arbitraggio calcolati a mano
 
 Unità teoriche, `T = 100` salvo indicazione. Valori arrotondati a 6 decimali solo per la
-presentazione; i test useranno Decimal e tolleranza dichiarata. Le quote sono inventate a scopo
+presentazione; i test li riproducono in razionali esatti, senza tolleranza (`tests/unit/test_examples_f1.py`). Le quote sono inventate a scopo
 illustrativo (dati di esempio, non osservati).
 
 **A1 — All-BACK, senza commissioni (motore semplificato).** Quote 1 = 2,10 (bookmaker A),
@@ -679,19 +766,22 @@ semplificato non si applica (due gambe sullo stesso mercato dell'exchange).
 
 **A5 — Arrotondamento.** Quote 2,05 / 3,70 / 4,30; `S = 0,990633`, ROI lordo `0,009455`; puntate
 esatte `49,241721 / 27,282575 / 23,475704`, ritorno `100,945528` in ogni esito.
-Passo ipotetico 1 unità:
-- arrotondamento al più vicino `49 / 27 / 23` (K = 99): ritorni 100,45 / 99,90 / 98,90 → minimo **−0,10**;
-- ricerca tra le 8 combinazioni per difetto/eccesso: migliore `50 / 28 / 24` (K = 102): ritorni
-  102,50 / 103,60 / 103,20 → minimo **+0,50** (ROI netto 0,4902%).
-Profitto netto salvato: `0,50` su K = 102, mai `0,9455`.
+Passo ipotetico 1 unità, minimo 1, `T = 100` (= esempio E5 di F1_PLAN §2, rev. 3):
+- otto candidati per difetto/eccesso; quattro hanno `K̂ ≤ 100` e il migliore è `49 / 27 / 23`
+  (`K̂ = 99`): ritorni 100,45 / 99,90 / 98,90 → minimo **−0,10** (a pari minimo con `49 / 27 / 24`,
+  vince `K̂` minore);
+- `50 / 28 / 24` darebbe minimo +0,50 ma richiede `K̂ = 102 > T` ⇒ escluso `CAPITAL_EXCEEDED`.
+Esito: `gross_positive = vero`, `net_positive = falso` ⇒ **THEORETICAL_ARB** / `NET_NOT_POSITIVE`.
+Profitto netto salvato: `−0,10` su `K̂ = 99`, mai `0,9455` né `+0,50`. (La v0.2.1 indicava +0,50 con
+K = 102: superato da ADR-024 rev. e F1_PLAN rev. 3.)
 
-**Property test pianificati (motori)**: (P1) all-BACK: ritorni uguali e `Σ s = T`; `S < 1 ⇔` profitto
+**Property test dei motori** (implementati ed eseguiti in F1, F1_REPORT §3): (P1) all-BACK: ritorni uguali e `Σ s = T`; `S < 1 ⇔` profitto
 lordo > 0; (P2) semplificato e generale coincidono dove entrambi si applicano; (P3) LAY isolata ≡
 BACK complementare a `o/(o−1)`; (P4) aumentare una commissione non aumenta mai `P_min`; aumentare una
 quota BACK o ridurre una quota LAY non riduce mai il `P_min` ottimo; (P5) gli scenari formano una
 partizione, esito non definito ⇒ `COVERAGE = UNKNOWN`; (P6) netto ≤ lordo; (P7) profitto salvato =
 profitto ricalcolato sulle puntate arrotondate; la combinazione scelta è la migliore tra i candidati;
-(P8) `L = s(o−1) ≥ 0` e `K = Σ s_BACK + Σ L`; (P9) invarianza all'ordine delle gambe; (P10) prima
+con `K̂ ≤ T`; (P8) `L = s(o−1) ≥ 0` e `K = Σ s_BACK + Σ L`; (P9) invarianza all'ordine delle gambe; (P10) prima
 dell'arrotondamento, scalare T scala linearmente i profitti; (P11) per ogni input con
 `net_positive = falso` la classe non è VALIDATED né SUSPICIOUS.
 

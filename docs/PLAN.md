@@ -1,8 +1,17 @@
-# Piano di sviluppo rivisto — v0.2.1
+# Piano di sviluppo rivisto — v0.2.2
 
-Data: 2026-12-04. **Nessuna fase è iniziata**: F0 parte solo dopo l'approvazione esplicita
-dell'utente. Ogni fase si chiude quando **tutti** i suoi criteri di accettazione sono verificati da
-test eseguiti in CI (report allegato).
+Data: 2026-12-05 (v0.2.1: 2026-12-04). v0.2.2 allinea il testo a [F1_PLAN.md](F1_PLAN.md) rev. 3 e
+agli ADR accettati, senza nuove decisioni.
+
+**Stato delle fasi**:
+- **F0**: implementata e approvata ([F0_REPORT.md](F0_REPORT.md)).
+- **F1**: implementata sul branch `claude/f1-arbitrage`, **in revisione** ([F1_REPORT.md](F1_REPORT.md));
+  i criteri di §4 sono verificati dai test elencati nel report, ma la fase si considera chiusa solo
+  con l'approvazione finale dell'utente.
+- **F2 e successive**: non iniziate.
+
+Ogni fase parte solo dopo l'approvazione esplicita dell'utente. Ogni fase si chiude quando **tutti** i
+suoi criteri di accettazione sono verificati da test eseguiti in CI (report allegato).
 
 ## 1. Fasi e dipendenze
 
@@ -76,25 +85,41 @@ La raccolta di risultati e closing line parte con F3 anche se F6/F7 arrivano dop
 
 ## 4. Criteri di accettazione F1
 
+Testo allineato a F1_PLAN rev. 3 §5, che prevale in caso di differenza. Test eseguiti per ogni riga
+della matrice del piano: [F1_REPORT.md](F1_REPORT.md) §3 (le righe F1 di TRACEABILITY.md non sono
+ancora aggiornate: vedi F1_REPORT §8).
+
 | ID | Criterio | Verifica |
 |---|---|---|
 | AC-F1-01 | Motore semplificato: ritorni lordi uguali su ogni esito; `Σ s = T`; `S < 1 ⇔` profitto lordo > 0 (P1); invarianza all'ordine (P9); linearità in T prima dell'arrotondamento (P10) | Property test |
-| AC-F1-02 | Gli esempi A1–A5 di ARCHITECTURE Appendice A sono riprodotti esattamente in Decimal (valori a 6 decimali) | Unit test |
+| AC-F1-02 | Gli esempi A1–A4 di ARCHITECTURE Appendice A, A5 nella forma corretta E5, ed E1–E11 di F1_PLAN §2 sono riprodotti esattamente in razionali (nessuna tolleranza) | Unit test |
 | AC-F1-03 | Quote con ruleset non equivalenti non si combinano mai; ruleset o fee sconosciuti ⇒ mai VALIDATED | Unit + property test |
 | AC-F1-04 | Tabella di classificazione: almeno 14 scenari coprono tutte le 6 righe di ARCHITECTURE §3.3.5 e ogni `class_reason`, incluso "lordo positivo, netto ≤ 0 ⇒ THEORETICAL/NET_NOT_POSITIVE"; property test P11: per ogni input con `net_positive = falso` la classe non è VALIDATED né SUSPICIOUS; il vincolo CHECK di `arb_evaluation` rifiuta una riga incoerente | Test a scenari + property + DB |
-| AC-F1-05 | Scenari limite: quota obsoleta, sospesa, gambe non allineate, CLOCK_SKEW, limiti ignoti (WARN), limite noto insufficiente, provider giù | Test a scenari |
+| AC-F1-05 | Scenari limite: quota obsoleta, sospesa, gambe non allineate, CLOCK_SKEW, limite massimo o liquidità ignoti (WARN), limite noto insufficiente, provider giù | Test a scenari |
 | AC-F1-06 | Ogni `arb_leg` referenzia il `fact_uid` della versione esatta; `arb_scenario_result` contiene un profitto per ogni scenario e il minimo su MAIN coincide con `net_min_profit`; la storia di un'opportunità su più cicli è ricostruibile (R1) | Test di integrazione |
 | AC-F1-07 | Anti-leakage: quote future avvelenate non cambiano nessuna valutazione | Test leakage |
 | AC-F1-08 | `opportunity_key` e `inputs_hash` deterministici tra esecuzioni e processi | Unit test |
 | AC-F1-09 | Nessun testo contiene "garantito", "sicuro", "certo" (e varianti); ogni opportunità espone "teorico" e i rischi residui; nessun testo presenta la licenza come garanzia di accesso o accettazione | Test di linguaggio |
-| AC-F1-10 | Un ciclo con il simulatore di riferimento (≈ 30 eventi, ≈ 20.000 quote) completa la fase decisionale entro l'obiettivo fissato in F0 (OI-18) | Test di prestazioni con misura riportata |
-| AC-F1-11 | Errori palesi iniettati dal simulatore sono classificati SUSPICIOUS e non generano segnali ACTIVE | Test a scenari |
+| AC-F1-10 | Un ciclo con il simulatore di riferimento (specifica F1_PLAN M15: 30 eventi, 12 bookmaker simulati, ≈ 20.000 righe di storico) completa la fase decisionale con massimo ≤ 10 s (ADR-032); mediana e massimo riportati | Test di prestazioni con misura riportata |
+| AC-F1-11 | Errori palesi iniettati dal simulatore sono classificati SUSPICIOUS e non generano segnali ACTIVE (in F1 non viene prodotto alcun segnale, AC-F1-21) | Test a scenari |
 | AC-F1-12 | Tutti gli output di F1 sono SIMULATED e lo dichiarano; nessun dato REAL presente | Test |
 | AC-F1-13 | Solo 1X2 abilitato; quote di mercati disabilitati vengono salvate ma non valutate | Test |
 | AC-F1-14 | Motore generale: coincide con il semplificato dove entrambi si applicano (P2); LAY isolata ≡ BACK complementare (P3); monotonia rispetto a commissioni e quote (P4); netto ≤ lordo (P6); liability e capitale impegnato corretti (P8); il motore semplificato rifiuta input fuori dalle sue condizioni | Property test |
 | AC-F1-15 | Copertura: il generatore di scenari produce una partizione di `Ω_main` (P5); esito non definito per una gamba in uno scenario ⇒ `COVERAGE = UNKNOWN` e mai VALIDATED; scenario irregolare con profitto < 0 ⇒ controllo FAIL | Property + scenario |
-| AC-F1-16 | Arrotondamenti: profitto salvato = profitto ricalcolato sulle puntate arrotondate; combinazione scelta = migliore tra i candidati (P7); esempio A5 (−0,10 al più vicino, +0,50 con la ricerca); passo ignoto ⇒ WARN | Unit + property |
-| AC-F1-17 | Bookmaker: gamba su REFERENCE o DISABLED mai in una VALIDATED; ruolo PLAYABLE rifiutato senza licenza VERIFIED_ACTIVE; disponibilità UNKNOWN ⇒ rischio residuo esposto; LIMITED ⇒ WARN; UNAVAILABLE ⇒ escluso | Test a scenari |
+| AC-F1-16 | Arrotondamenti (rev. 3): profitto salvato = profitto ricalcolato sulle puntate arrotondate; tutti i candidati enumerati e registrati con `K̂` e motivo di esclusione; scelta = miglior `P̂_min` tra i candidati con `K̂ ≤ T` (P7); esempio A5/E5: −0,10 scelto, +0,50 escluso perché `K̂ = 102 > T`; passo ignoto ⇒ `ROUNDING = UNKNOWN` | Unit + property |
+| AC-F1-17 | Bookmaker: gamba su REFERENCE o DISABLED mai in una VALIDATED; ruolo PLAYABLE rifiutato senza licenza VERIFIED_ACTIVE (regime ADM) o SIMULATED_ACTIVE (regime SIMULATION); disponibilità UNKNOWN ⇒ rischio residuo esposto; LIMITED ⇒ WARN; UNAVAILABLE ⇒ escluso | Test a scenari + trigger su entrambi i database |
+| AC-F1-18 | Tutti i casi richiesti nella revisione del piano hanno test che passano su SQLite e su PostgreSQL | Test DB su entrambi |
+| AC-F1-19 | Ogni soluzione ha un certificato primale-duale verificato in razionali esatti; simplesso ≡ enumerazione dei vertici su ≥ 500 problemi, inclusi i degeneri; nessun float nei moduli del motore | Property + architettura |
+| AC-F1-20 | Valutazioni identiche byte per byte tra SQLite e PostgreSQL, tra Python 3.11/3.12/3.13 e tra due esecuzioni; ricostruzione R1 dalla lineage | Integrazione + CI |
+| AC-F1-21 | Nessun segnale, evento di outbox o notifica in F1; output SIMULATED con `context = SIMULATION` e `real_world_eligible = false` | Test + vincoli CHECK |
+| AC-F1-22 | Esempi E1–E11 ed E7u riprodotti esattamente | Unit test |
+| AC-F1-23 | Strutture diverse da S-A e S-B rifiutate con errore esplicito e nessuna riga salvata | Unit + DB |
+| AC-F1-24 | Regimi di licenza: il database rifiuta incroci tra ADM e SIMULATION e tra regime e stato | Test DB su entrambi |
+| AC-F1-25 | Nessuna conversione monetaria implicita; vincolo in valuta senza `unit_value` dichiarato ⇒ UNKNOWN | Unit test |
+| AC-F1-26 | Ogni decisione referenzia la `config_version` delle soglie, marcata `UNCALIBRATED_HYPOTHESIS` | Integrazione |
+| AC-F1-27 | Budget superato ⇒ nessuna valutazione salvata, ciclo FAILED `DECISION_BUDGET_EXCEEDED` | Test con budget 0 |
+| AC-F1-28 | Capitale massimo: nessuna valutazione con `K̂ > T` (motore e CHECK del database); E4, E5 esatti; `T = 100` costante | Unit + property + DB |
+| AC-F1-29 | Passo e minimo: nessun default numerico; passo UNKNOWN ⇒ `ROUNDING = UNKNOWN`; minimo UNKNOWN ⇒ `MIN_STAKE = UNKNOWN`; mai VALIDATED né SUSPICIOUS; profili SIMULATION di riferimento con passo e minimo KNOWN | Scenario + contratto su entrambi |
 
 ## 5. Criteri di accettazione F2 (consegna; spostati da F0 nella v0.2.1)
 

@@ -1,5 +1,6 @@
 # CI di F0 (AC-F0-01) e F1: lint, suite completa su SQLite (Python 3.11/3.12/3.13), suite completa su
-# SQLite + PostgreSQL 16, confronto dei digest di determinismo (AC-F1-20) e misure di prestazione (M15).
+# SQLite + PostgreSQL 16, confronto dei digest di determinismo (AC-F1-20), misure di prestazione (M15) e
+# controllo di regressione rispetto a tests/performance/perf_baseline.json (avvisi visibili nel riepilogo).
 # Nessun segreto: PostgreSQL di servizio con autenticazione trust, solo per i test.
 name: ci
 
@@ -80,6 +81,9 @@ jobs:
           FQ_DETERMINISM_OUT: ${{ runner.temp }}/determinism.jsonl
           FQ_PERF_OUT: ${{ runner.temp }}/perf.jsonl
         run: pytest -rs -v
+      - name: Controllo di regressione delle prestazioni (PostgreSQL)
+        if: always()
+        run: python tests/performance/perf_gate.py ${{ runner.temp }}/perf.jsonl
       - name: Smoke test della CLI su PostgreSQL
         env:
           FQ_DATABASE_URL: postgresql+psycopg://postgres@localhost:5432/postgres
@@ -100,6 +104,7 @@ jobs:
     needs: [sqlite, postgres]
     runs-on: ubuntu-24.04
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           pattern: f1-*
@@ -121,3 +126,5 @@ jobs:
                   print(p.parent.name, r["backend"], r["python"], "mediana", r["median_s"], "massimo", r["max_s"])
           print("determinismo: OK")
           PY
+      - name: Controllo di regressione delle prestazioni (tutti i backend)
+        run: python3 tests/performance/perf_gate.py artifacts

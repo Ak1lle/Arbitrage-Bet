@@ -24,7 +24,8 @@
 | `a2d64e0` | Fase decisionale sotto lease, profilo simulato, ricostruzione R1, test di scenario su SQLite e PostgreSQL |
 | `9c1b71a` | Simulatore `f1-1`, CLI `fq arb`, test di integrazione, determinismo, leakage, prestazioni e budget |
 | `dd4d9b1` | CI: artefatti di determinismo e prestazioni, job di confronto, smoke test di `fq arb` |
-| (questo report) | `docs/F1_REPORT.md` |
+| `1f7173f` | `docs/F1_REPORT.md` (prima versione) |
+| (chiusura tecnica) | Allineamento di ARCHITECTURE, PLAN, DATA_MODEL; test K_top e commissioni LAY; controllo di regressione delle prestazioni; questo report aggiornato (§8) |
 
 ## 2. File modificati
 
@@ -66,7 +67,7 @@ Totale: 88 file, +6.687 / −5 righe rispetto a `53faa32`, più questo report.
   - Helper: `f1_engine_helpers.py`, `f1_db_helpers.py`, `f1_rich.py`, `lp_reference.py`, `scenario/_sb.py`.
   - `conftest.py`: `market_def` aggiunta a `KEEP_TABLES`.
 - **CI**: `.github/workflows/ci.yml`.
-- **Documenti**: questo report. ARCHITECTURE, PLAN e DATA_MODEL non sono stati toccati (vedi §7, P1).
+- **Documenti**: questo report. ARCHITECTURE, PLAN e DATA_MODEL sono allineati nella chiusura tecnica (§8.1).
 
 ## 3. Test eseguiti (in questo ambiente)
 
@@ -213,7 +214,7 @@ Nessuna di queste modifica una decisione approvata. Le segnalo perché il piano 
 
 | # | Problema | Stato |
 |---|---|---|
-| P1 | ARCHITECTURE §3.3.3–3.3.4, Appendice A5, PLAN AC-F1-16 e DATA_MODEL §6 non sono allineati a F1_PLAN rev. 3 | **Non fatto**: non ho modificato documenti approvati senza un'istruzione esplicita. Prevalgono F1_PLAN rev. 3 e gli ADR |
+| P1 | ARCHITECTURE §3.3.3–3.3.4, Appendice A5, PLAN AC-F1-16 e DATA_MODEL §6 non erano allineati a F1_PLAN rev. 3 | **Chiuso** nella chiusura tecnica (§8.1) |
 | C1 | AC-F1-20 per Python 3.12 | **Superato in CI** (job `determinism`); in locale verificato su 3.11 e 3.13 |
 | C2 | AC-F1-10 su runner CI | **Superato**: massimo 7,63 s (PostgreSQL). Il margine sul budget di 10 s è di 2,4 s e i runner standard sono rumorosi (P7) |
 | N1 | Concorrenza su SQLite | Il writer concorrente resta bloccato finché la fase non fa commit (lock di SQLite). Il test verifica comunque che la quota non entri nella decisione. Su PostgreSQL l'inserimento è davvero concorrente |
@@ -222,4 +223,105 @@ Nessuna di queste modifica una decisione approvata. Le segnalo perché il piano 
 
 **Nessun criterio di accettazione F1 risulta non superato**, né nei test locali né in CI.
 
-Resta aperto un punto documentale: P1, cioè l'allineamento di ARCHITECTURE, PLAN e DATA_MODEL. Attende un'istruzione.
+Il punto documentale P1 è chiuso nella §8.1; i punti ancora aperti sono elencati nella §8.6.
+
+---
+
+## 8. Chiusura tecnica (revisione F1, 2026-12-05)
+
+Nessuna decisione architetturale modificata. Nessun bookmaker reale, nessuna API, nessuna
+credenziale. F2 non iniziata. Il comportamento del motore è invariato: lo stesso digest di
+determinismo `dccd82154d9d…ad66c` (278 valutazioni) prima e dopo questi interventi.
+
+### 8.1 Documentazione allineata (punto 1)
+
+Allineati a F1_PLAN rev. 3 e agli ADR accettati; descrivono il comportamento implementato.
+
+| Documento | Modifiche |
+|---|---|
+| `ARCHITECTURE.md` (v0.2.2) | §0 stato; §3.3.2 uso effettivo del motore semplificato; §3.3.3 solutore `Fraction` con certificato (al posto della virgola mobile), base `STAKE`, `min_fee`; §3.3.4 arrotondamento con `K̂ ≤ T`, passo/minimo ignoti ⇒ UNKNOWN; §3.3.6 elenco reale dei controlli e WARN ammessi; nuovi §3.3.6-bis (pool, `K_top`, quota effettiva solo per l'ordinamento) e §3.3.9 (fase decisionale); Appendice A5 = E5 (−0,10, THEORETICAL); §6, §7, §10, §11, §12.0 |
+| `PLAN.md` (v0.2.2) | stato delle fasi; AC-F1-02, 05, 10, 11, 16, 17 allineati; AC-F1-18…29 riportati da F1_PLAN §5 |
+| `DATA_MODEL.md` (v0.2.2) | stato dello schema; §2 tabelle di configurazione come migrate (`bookmaker.nature`, `bookmaker_capacity`, regimi di licenza, trigger, lettura point-in-time); §6 tabelle F1 come migrate, con vincoli CHECK, `cycle_phase_metric` e lineage; §11 indici F1 |
+
+Non modificati: `ADR.md` (ADR-028 riporta ancora "non ancora verificato: il codice F1 non esiste";
+ADR accettato, non lo tocco senza istruzione), `F1_PLAN.md` (piano approvato, intestazione "nessun
+codice F1"), `TRACEABILITY.md` (righe F1 ancora "pianificato" e con nomi di file di progetto).
+Il diff completo è consegnato a parte.
+
+### 8.2 K_top: pool globale contro per ruleset (punto 2)
+
+Test `tests/property/test_k_top_scope.py`. La variante per ruleset è un'implementazione di
+riferimento **solo nel test**: per ogni ruleset completo R, `pool.combinations` sul sotto-pool delle
+quote con ruleset R o assente/incompleto. Il codice di produzione non è cambiato.
+
+Dati di test: 10 bookmaker simulati (8 BACK, 2 exchange BACK/LAY), quote intere generate da
+`random.Random(seed)` con rumore da −7% a +6% sulle quote eque. Il generatore è volutamente generoso
+di arbitraggi lordi: i numeri assoluti **non** sono rappresentativi di dati reali, conta il confronto.
+
+| Caso | Eventi | Combinazioni globale / per ruleset | Opportunità¹ globale / per ruleset | Perse | di cui VALIDATED | Eventi con la migliore persa² |
+|---|---|---|---|---|---|---|
+| Ruleset unico (come il profilo SIMULATION F1) | 60 | 2.700 / 2.700 | 2.327 / 2.327 | **0** | 0 | 0 |
+| Due ruleset completi diversi + ruleset ignoto | 200 | 6.211 / 14.390 | 5.259 / 10.600 | **5.341** | 1.014 | 4 |
+| Due ruleset completi diversi | 200 | 3.623 / 13.889 | 2.972 / 8.263 | **5.291** | 4.209 | 11 |
+
+¹ combinazioni per cui `evaluate` produce una valutazione (lordo positivo). ² eventi in cui il massimo
+`P̂_min` è raggiungibile solo con la variante per ruleset.
+
+Ripartizione delle perse: caso misto 3.415 THEORETICAL/`CHECK_UNKNOWN` (ruleset ignoto), 912
+`NET_NOT_POSITIVE`, 1.014 VALIDATED; caso a due ruleset 1.082 `NET_NOT_POSITIVE`, 4.209 VALIDATED.
+
+Esito:
+- **nessuna delle due varianti** forma combinazioni con ruleset completi e diversi (verificato su ogni combinazione);
+- ogni combinazione globale è anche nella variante per ruleset (il sotto-pool può solo migliorare il rango);
+- con un solo ruleset — il caso del profilo F1 e del simulatore di riferimento — le varianti coincidono;
+- con ruleset misti il `K_top` globale perde molte combinazioni, perché le migliori quote di un ruleset occupano i posti e poi vengono scartate come incompatibili. Le perdite sono solo conservative (mai false opportunità), ma in 4–11 eventi su 200 si perde la migliore.
+
+**Comportamento non modificato**, come richiesto. Decisione all'utente: mantenere il `K_top` globale
+(P3) o applicarlo per ruleset. Il costo della variante per ruleset è al più ×(numero di ruleset) di
+combinazioni per evento; rientra nel limite M15 solo se i ruleset distinti sono pochi.
+
+### 8.3 Commissioni LAY e quota effettiva (punto 3)
+
+Test `tests/unit/test_lay_fee_ordering.py` (19 test, eseguiti e passati):
+- quota effettiva LAY esatta per base: `NONE`, `WINNINGS_PER_BET` 5%, `NET_MARKET_WINNINGS` 2% e 5%, `STAKE` (⇒ nominale), ignota (⇒ nominale), schedule incompleta (⇒ nominale), aliquota 0;
+- ordinamento LAY per quota effettiva crescente, diverso da quello nominale (la LAY nominalmente migliore, 2,10 al 5%, esce da `K_top`);
+- a parità di quota nominale, commissione maggiore ⇒ rango peggiore; pareggi per (codice, `fact_uid`);
+- property (300 esempi): LAY effettiva ≥ nominale e crescente nell'aliquota; BACK ≤ nominale e decrescente;
+- **payoff e netto**: per cinque basi la valutazione S-B è confrontata con un ricalcolo **a mano** (formule F1_PLAN §1.3–1.4) dalla quota nominale e dalla fee schedule: profitti per scenario, `P̂_min`, liability e `K̂` coincidono esattamente; la gamba salva la quota nominale e per la LAY `effective_odds = null`; sostituendo la quota effettiva il risultato sarebbe diverso;
+- S-A con commissione sulla vincita: `effective_odds` nel payload è solo informativa; lordo, `F_op` e netto per scenario sono quelli della quota nominale con la commissione.
+
+### 8.4 Prestazioni (punto 4)
+
+Nessuna ottimizzazione del motore; budget di 10 s invariato.
+- `PhaseReport` ora scompone il tempo in `read_s`, `evaluate_s`, `persist_s` e `commit_s` (solo metriche di `cycle_phase_metric`; payload, lineage e digest invariati).
+- `tests/performance/perf_gate.py` confronta le misure con `tests/performance/perf_baseline.json` (valori CI della §4): OVER_BUDGET (> 10 s, errore), NEAR_BUDGET (> 8 s, avviso), REGRESSION (> +20% sul massimo di riferimento, avviso). Una misura PostgreSQL assente è un errore.
+- In CI la tabella compare nel riepilogo del job `postgres` (anche se i test falliscono) e del job `determinism` (tutti i backend), con annotazioni `::warning::` / `::error::`.
+- `tests/performance/test_perf_gate.py` verifica che regressione, vicinanza al budget, superamento e assenza di PostgreSQL vengano segnalati.
+
+Misure locali dopo le modifiche (Python 3.13, 1 + 5 cicli):
+
+| Backend | Mediana | Massimo | Letture | Valutazioni | Scritture | Commit |
+|---|---|---|---|---|---|---|
+| SQLite | 3,98 s | 4,18 s | 0,21 s | 1,66 s | 2,00 s | 0,04 s |
+| PostgreSQL 16 | 4,73 s | 5,54 s | 0,19 s | 1,69 s | 2,83 s | 0,01 s |
+
+Su PostgreSQL la voce dominante è la scrittura (persistenza di valutazioni, gambe, scenari e lineage).
+
+### 8.5 Verifiche di chiusura (punto 5)
+
+| Verifica | Esito |
+|---|---|
+| Suite completa, Python 3.13, SQLite + PostgreSQL 16 | **1.107 passati, 1 saltato** (test specifico di SQLite nella variante PostgreSQL) |
+| Suite completa, Python 3.11, solo SQLite | **935 passati, 1 saltato** (test che richiede PostgreSQL); digest di determinismo identico `dccd82154d9d…` |
+| `ruff check src tests` | pulito |
+| Ricostruzione R1 da CLI (`fq arb --cycles 2 --verify`) | SQLite: 725 valutazioni, **0 differenze**; PostgreSQL: 725 valutazioni, **0 differenze**; classi identiche; `fq audit` ok su entrambi |
+| Determinismo (scenario ricco) | digest `dccd82154d9d…ad66c`, 278 valutazioni, identico su SQLite e PostgreSQL (3.13) e uguale a quello registrato prima della chiusura |
+| CI | §8.5-bis |
+
+### 8.6 Punti aperti dopo la chiusura
+
+| # | Punto | Stato |
+|---|---|---|
+| K1 | `K_top` globale perde opportunità con ruleset misti (§8.2) | Decisione dell'utente; nessuna modifica fatta |
+| D1 | ADR-028 "non ancora verificato", intestazione di F1_PLAN, righe F1 di TRACEABILITY | Non toccati senza istruzione |
+| P2–P8 | Invariati (F1_PLAN §7) | Aperti |
